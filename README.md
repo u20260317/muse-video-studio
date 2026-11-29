@@ -84,4 +84,4 @@ npm run app                   # 桌面版
 
 ## 📄 License
 
-MIT
+[MIT](LICENSE)
