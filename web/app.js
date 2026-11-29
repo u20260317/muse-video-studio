@@ -299,6 +299,12 @@ function shotEl(p, s, i) {
 }
 
 // 事件绑定
+$('btnSidebar').onclick = () => {
+  document.body.classList.toggle('sidebar-hidden');
+  try { localStorage.setItem('mvs-sidebar', document.body.classList.contains('sidebar-hidden') ? 'hidden' : 'shown'); } catch {}
+};
+try { if (localStorage.getItem('mvs-sidebar') === 'hidden') document.body.classList.add('sidebar-hidden'); } catch {}
+
 function openSettings() {
   if (state) $('setBase').value = state.settings.upstreamBaseUrl || '';
   $('settingsPanel').classList.remove('hidden');

@@ -4,7 +4,7 @@
 //   2. 自动生成 MUSE2API_KEY 并回填平台设置（用户不用手填）
 //   3. 启动上游（:18610）+ 平台服务（:8787，内置 FFmpeg）→ 窗口打开创作台
 // 生成引擎仍是 muse2api 的无头 Chrome，不做 Muse4AI 式内嵌会话自动化。
-const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, session } = require('electron');
 const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -18,6 +18,7 @@ let serverProc = null;
 let upstreamProc = null;
 let mainWindow = null;
 let upstreamMsg = '';
+let upstreamKey = null;
 
 const isDev = !app.isPackaged;
 function dataDir() { const d = path.join(app.getPath('userData'), 'data'); fs.mkdirSync(d, { recursive: true }); return d; }
@@ -235,7 +236,7 @@ async function createWindow() {
   let py = null;
   try {
     const files = ensureUpstreamFiles();
-    if (files.ok) key = files.key; else upstreamMsg = files.msg;
+    if (files.ok) { key = files.key; upstreamKey = files.key; } else upstreamMsg = files.msg;
   } catch (e) { upstreamMsg = '上游文件准备失败：' + e.message; }
   if (key) {
     py = findPython();
@@ -272,6 +273,111 @@ function openAdminWindow() {
   adminWindow.loadURL('http://127.0.0.1:' + UPSTREAM_PORT + '/admin');
 }
 
+// ===== 账号小窗：每账号一个独立会话分区，互不影响；窗内登录 muse.ai，一键同步到引擎账号池轮换 =====
+function accountsFile() { return path.join(app.getPath('userData'), 'accounts.json'); }
+function loadAccounts() { try { return JSON.parse(fs.readFileSync(accountsFile(), 'utf8')); } catch { return []; } }
+function saveAccounts(list) { try { fs.writeFileSync(accountsFile(), JSON.stringify(list, null, 2)); } catch {} }
+const accountWindows = new Map();
+function accountPartition(id) { return 'persist:mvs-acc-' + id; }
+
+function openAccountWindow(acc) {
+  const existing = accountWindows.get(acc.id);
+  if (existing && !existing.isDestroyed()) { existing.focus(); return; }
+  const win = new BrowserWindow({
+    width: 1060, height: 780, minWidth: 700, minHeight: 520,
+    title: '账号小窗 · ' + acc.label + '（登录 muse.ai 成功后会自动同步到账号池）',
+    backgroundColor: '#0a0d16',
+    webPreferences: { session: session.fromPartition(accountPartition(acc.id)), contextIsolation: true, nodeIntegration: false },
+  });
+  win.setMenu(Menu.buildFromTemplate([
+    { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { label: '视图', submenu: [{ label: '刷新', accelerator: 'CmdOrCtrl+R', click: () => win.reload() }] },
+    { label: '账号池', submenu: [{ label: '✔ 同步到账号池（引擎自动轮换）', click: () => syncAccountToPool(acc) }] },
+  ]));
+  const ses = session.fromPartition(accountPartition(acc.id));
+  let lastSessValue = '';
+  const watcher = setInterval(async () => {
+    if (win.isDestroyed()) { clearInterval(watcher); return; }
+    try {
+      const cs = await ses.cookies.get({ url: 'https://muse.ai', name: 'hatch_sess' });
+      const v = cs.length ? cs[0].value : '';
+      if (v && v !== lastSessValue) {
+        lastSessValue = v;
+        await syncAccountToPool(acc, { auto: true });
+      }
+    } catch {}
+  }, 8000);
+  win.on('closed', () => { clearInterval(watcher); accountWindows.delete(acc.id); });
+  accountWindows.set(acc.id, win);
+  win.loadURL('https://muse.ai');
+}
+
+function postToEngine(pathname, body) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const req = http.request({
+      host: '127.0.0.1', port: UPSTREAM_PORT, path: pathname, method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data), Authorization: 'Bearer ' + (upstreamKey || '') },
+      timeout: 20000,
+    }, (res) => {
+      let buf = '';
+      res.on('data', (d) => { buf += d; });
+      res.on('end', () => { try { resolve({ status: res.statusCode, json: JSON.parse(buf) }); } catch { resolve({ status: res.statusCode, json: null }); } });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('请求超时')));
+    req.write(data); req.end();
+  });
+}
+
+const autoSyncNotified = new Set();
+async function syncAccountToPool(acc, opts) {
+  const auto = !!(opts && opts.auto);
+  try {
+    const ses = session.fromPartition(accountPartition(acc.id));
+    const cookies = await ses.cookies.get({ url: 'https://muse.ai' });
+    if (!cookies.length) {
+      if (!auto) dialog.showMessageBox({ type: 'warning', title: '同步到账号池', message: acc.label + ' 还没有登录信息：先在小窗里登录 muse.ai，再同步。' });
+      return false;
+    }
+    const header = cookies.map((c) => c.name + '=' + c.value).join('; ');
+    const r = await postToEngine('/admin/accounts', { label: acc.label, cookie_header: header });
+    if (r.status === 200 && r.json) {
+      const list = loadAccounts();
+      const found = list.find((a) => a.id === acc.id);
+      if (found) { found.lastSyncAt = Date.now(); saveAccounts(list); buildMenu(); }
+      const warn = r.json.warning ? '\n\n⚠ ' + r.json.warning + '（多半是还没登录成功，登录后再同步一次）' : '';
+      if (!auto) {
+        dialog.showMessageBox({ type: 'info', title: '同步到账号池', message: acc.label + ' 已同步到账号池，引擎会自动轮换使用。' + warn });
+      } else if (!r.json.warning && !autoSyncNotified.has(acc.id)) {
+        autoSyncNotified.add(acc.id);
+        dialog.showMessageBox({ type: 'info', title: '账号小窗', message: '检测到 ' + acc.label + ' 登录成功，已自动同步到账号池，可以回主窗口生成了。' });
+      }
+      return !r.json.warning;
+    }
+    if (!auto) dialog.showMessageBox({ type: 'error', title: '同步到账号池', message: '引擎返回异常（HTTP ' + r.status + '）。确认右上角「上游」是已连通状态再试。' });
+    return false;
+  } catch (e) {
+    if (!auto) dialog.showMessageBox({ type: 'error', title: '同步到账号池', message: '同步失败：' + e.message + '。确认引擎已启动（上游已连通）再试。' });
+    return false;
+  }
+}
+
+function addAccountWindow() {
+  const list = loadAccounts();
+  const acc = { id: Date.now().toString(36), label: '账号' + (list.length + 1), createdAt: Date.now(), lastSyncAt: 0 };
+  list.push(acc); saveAccounts(list); buildMenu();
+  openAccountWindow(acc);
+}
+
+async function removeAccountWindow(acc) {
+  const w = accountWindows.get(acc.id);
+  if (w && !w.isDestroyed()) w.close();
+  try { await session.fromPartition(accountPartition(acc.id)).clearStorageData(); } catch {}
+  saveAccounts(loadAccounts().filter((a) => a.id !== acc.id));
+  buildMenu();
+}
+
 function buildMenu() {
   const template = [
     {
@@ -295,8 +401,18 @@ function buildMenu() {
     {
       label: '上游',
       submenu: [
-        { label: '账号管理（应用内小窗）', click: () => openAdminWindow() },
+        { label: '账号管理（账号池控制台）', click: () => openAdminWindow() },
         { label: '在浏览器打开管理面板', click: () => shell.openExternal('http://127.0.0.1:' + UPSTREAM_PORT + '/admin') },
+        { type: 'separator' },
+        { label: '＋ 账号小窗：登录新账号', click: () => addAccountWindow() },
+        ...loadAccounts().map((acc) => ({
+          label: '小窗 · ' + acc.label + (acc.lastSyncAt ? '（已同步）' : '（未同步）'),
+          submenu: [
+            { label: '打开小窗', click: () => openAccountWindow(acc) },
+            { label: '✔ 同步到账号池', click: () => syncAccountToPool(acc) },
+            { label: '删除小窗（清除该账号登录）', click: () => removeAccountWindow(acc) },
+          ],
+        })),
       ],
     },
   ];

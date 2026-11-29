@@ -64,3 +64,5 @@ label input { margin-top: 4px; }
 .modal { position: fixed; left: 50%; top: 7vh; transform: translateX(-50%); width: min(680px, 94vw); max-height: 88vh; overflow: auto; padding: 16px 20px; background: #0e1424; border: 1px solid #2c3857; border-radius: 14px; z-index: 41; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
 .modal-head { display: flex; justify-content: space-between; align-items: center; cursor: move; user-select: none; margin-bottom: 6px; }
 .modal-head h3 { margin: 0; }
+
+body.sidebar-hidden aside { display: none; }
