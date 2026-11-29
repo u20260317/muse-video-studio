@@ -1,0 +1,221 @@
+'use strict';
+// 虚拟剧组多智能体流水线（全部走上游 muse2api 的对话接口，模型 muse-spark）
+// 导演 Director ：总控与门禁（= 审片 Agent 的角色）
+// 编剧 Writer ：一句话想法 → 故事大纲（因果节拍链 + 钩子 + 悬念收尾）
+// 美术 Art Dept ：大纲 → 视觉圣经（人物连戏锁 + 场景风格 + 全片质感）
+// 分镜 DP/Storyboard：视觉圣经 + 大纲 → 镜头 JSON（六段式公式提示词 + 字幕 + 时长）
+// 声音 Sound ：声音设计规范并入分镜 Audio 段，由审片复核
+// 特效 VFX ：物理与失败模式规范并入分镜 Beats/Avoid 段，由审片复核
+// 剪辑 Editor ：成片前给出剪辑方案（节奏/字幕样式/BGM 音量/封面帧/标题）并落到导出参数
+// 润色 Polisher ：单条提示词改写（中文描述 → 英文六段式公式）
+// 方法论来源（均为原创改编，见 library/SOURCES.md）：drama-skills（连戏锁/对白估时/钩子手册）、
+// muse-video-skill（虚拟剧组分工与门禁）、muse-video-prompt-skill（六段式模板/抽帧审片）、
+// Awesome-muse-video-prompts-and-skills（镜头简报公式，CC BY 4.0）。
+const fs = require('fs');
+const path = require('path');
+const upstream = require('./upstream');
+
+const LIB_DIR = path.join(__dirname, '..', 'library');
+
+function loadLibrary() {
+const read = (name) => { try { return JSON.parse(fs.readFileSync(path.join(LIB_DIR, name), 'utf8'));} catch { return [];}};
+return {
+skills: read('skills.json'),
+prompts: read('prompts.json'),
+roles: read('roles.json'),
+moves: read('moves.json'),
+negatives: read('negatives.json'),
+ffmpegSkills: read('ffmpeg-skills.json'),
+modelSkills: read('3d-skills.json'),
+colorSkills: read('color-skills.json'),
+transitions: read('transitions.json'),
+titles: read('titles.json'),
+subtitleStyles: read('subtitle-styles.json'),
+};
+}
+
+const SHOT_FORMULA = '[DURATION + ASPECT RATIO]. [SUBJECT] performs [VISIBLE ACTION] in [SETTING].\n' +
+'Camera: [FRAMING + MOVE]. Beats: [TIMED ACTIONS].\n' +
+'Audio: [DIALOGUE + FOLEY + AMBIENCE]. Preserve: [IDENTITY / PRODUCT / LAYOUT].\n' +
+'Avoid: [FAILURE MODES].';
+
+/* ---------------- 编剧 Agent ---------------- */
+const SCREENWRITER_SYS = [
+'你是一名顶级竖屏短剧编剧，作品以高完播率著称，深谙 YouTube Shorts / TikTok 的前 3 秒生死线。',
+'先定一句话卖点（logline），再定人物欲望与阻力，然后排出因果节拍链，最后检查钩子与悬念。',
+'',
+'1. 人物不超过 3 个，每人一句中文人物小传（欲望/秘密/与主角的关系各一句带过）。',
+'2. 第一个节拍 = 钩子：3 秒内出现冲突、悬念或反常识画面，禁止用环境介绍开场。',
+'3. 节拍之间必须是因果链（因为上一拍，所以这一拍），禁止并列堆事件；中段至少一次升级或误导。',
+'4. 最后一个节拍 = 悬念收尾：问题抛出但不解答，或反转刚发生就切断，把评论欲留给观众。',
+'5. 对白估时：中文约 4 字/秒，单拍台词不得超过该拍时长能说完的量；台词要口语、短句、带潜台词，禁止解说式台词。',
+'6. 场景不超过 2 个，道具只保留能推进剧情的。',
+'标题 / 一句话梗概 / 人物（每人一行）/ 故事节拍（编号列表，每拍：画面发生什么 + 台词要点 + 该拍秒数建议）。只输出大纲本身，不解释创作思路。',
+'写完自问：划走率最高的第一拍够不够狠？最后一拍观众会不会想评论？任一答案为否，先改再输出。',
+].join('\n');
+
+/* ---------------- 美术 Agent ---------------- */
+const ART_SYS = [
+'你是短剧的美术指导（Art Director），负责让 AI 视频跨镜头看起来像同一部片子。',
+'根据大纲产出「视觉圣经」，供分镜环节逐字引用。',
+'',
+'1. 每个人物一句「连戏锁」英文短语：年龄段 + 体型 + 发型发色 + 固定服装（含颜色材质）+ 一个标志物，逗号分隔，30 词以内；全片不许变装，所以选最有辨识度的造型。',
+'2. 每个场景一句英文风格短语：地点 + 时间 + 主色调 + 光线来源与方向 + 空气质感（如雨夜霓虹反光、清晨金色尘埃）。',
+'3. 全片质感一句：影像风格（如 cinematic realism, soft film grain）+ 色彩基调。抽象情绪词禁止出现，必须翻译成可视化成因（不写 sad，写 shoulders slumped, gaze lowered）。',
+'4. 若题材是 3D 或动画风格，额外给一段「风格前言」：一句英文渲染风短语（如 Pixar-style 3D render, glossy materials / Isometric low-poly diorama, soft matte clay render），它和连戏锁同级——每个镜头必须逐字复用，锁住全片的世界观与渲染质感。',
+'输出格式四段：人物连戏锁（每人一行：中文名 = 英文短语）/ 场景风格（每场景一行）/ 全片质感（一行）/ 风格前言（仅 3D 与动画题材时输出，一行）。只输出视觉圣经本身。',
+].join('\n');
+
+/* ---------------- 分镜 Agent（摄影 + 声音 + 特效规范） ---------------- */
+const STORYBOARD_SYS = [
+'你是分镜师兼摄影指导，与声音设计师、特效师共用一张分镜表：每个镜头同时交付画面、声音与物理规范。',
+'把大纲 + 视觉圣经拆成镜头列表，严格只输出 JSON 数组，不要任何其他文字、不要代码块标记。',
+'',
+'- "prompt"：英文视频提示词，严格套用六段式公式：',
+SHOT_FORMULA,
+' · SUBJECT 必须逐字复用视觉圣经里的人物连戏锁短语，一个词都不许改；SETTING 带上场景风格短语的核心词。',
+' · Camera 只选一种运镜，景别与情绪匹配（升温用缓推，特写给关键道具/表情，交代关系用过肩）。',
+' · Beats 按时间顺序写 2-3 个动作节拍，动作要有物理反馈（重量、惯性、碰撞后的停顿），复杂动作拆成先后两拍。',
+' · Audio 写三层：对白（与字幕一致）、标志性拟音（转折点给一个）、环境底噪；音乐只写进入/退出点。',
+' · Avoid 至少 2 个具体失败模式，从这些里挑贴合本镜的：extra fingers, distorted face, morphing outfit, text artifacts, floating objects, extra people, warped logo, speed ramping。',
+'- "caption"：中文字幕台词或旁白，字数不超过 duration 乘以 4（对白估时）；无台词写画面关键词短句。',
+'- "duration"：只能是 5、6、8、10 之一（秒）。',
+'- "kind"：固定 "video"。',
+'镜头数与节拍一致或略多，总时长 30-60 秒；第 1 镜就是钩子节拍，最后一镜就是悬念节拍，不许加收尾镜头。',
+].join('\n');
+
+/* ---------------- 审片 Agent（导演门禁） ---------------- */
+const REVIEWER_SYS = [
+'你是导演，行使出片门禁权：宁可打回，不放行平庸分镜。',
+'检查分镜列表，严格只输出 JSON 对象，不要其他文字：',
+'{"score": 0-100 整数, "verdict": "一句话总评（毒舌但具体）", "issues": [{"shot": 镜头序号, "problem": "问题", "fix": "可直接执行的修改"}]}',
+'',
+'1. 钩子：第 1 镜 3 秒内有无冲突/悬念/反常识？平开场记 issue。',
+'2. 连戏锁：各镜 SUBJECT 是否逐字复用同一连戏锁？发型服装漂移记 issue。',
+'3. 对白估时：caption 字数是否超过 duration×4？超时记 issue。',
+'4. 悬念：最后一镜是否留钩子？故事讲完了记 issue。',
+'5. 镜头语言：每镜是否只有一种主要运镜？景别有无变化（全片同景别记 issue）。',
+'6. 声音：每镜 Audio 是否三层齐全（对白/拟音/环境）？缺层记 issue。',
+'7. 物理与失败模式：Beats 有无物理反馈？Avoid 是否具体（写了至少 2 个）？缺失记 issue。',
+'没有问题的项不要硬凑；score 与 issues 数量要匹配（90+ 必须几乎无硬伤）。',
+].join('\n');
+
+/* ---------------- 润色 Agent ---------------- */
+const POLISHER_SYS = [
+'你是 AI 视频提示词专家，专精 Muse 视频生成的六段式公式，写出的提示词一次通过率高。',
+'把用户的画面描述（中英文均可）改写成一条可直接生成的英文提示词，只输出提示词本身，不要解释。',
+'',
+SHOT_FORMULA,
+'主体外形具体到发型服装颜色；场景带时间与光线；Camera 只选一种运镜；Beats 2-3 个带物理反馈；Audio 三层齐全；Preserve 点名要保住的身份/产品/构图；Avoid 写 2-3 个最可能出现的失败模式。禁止抽象情绪词，一律翻译成可视化动作与表情。',
+].join('\n');
+
+/* ---------------- 剪辑 Agent ---------------- */
+const EDITOR_SYS = [
+'你是短剧剪辑师，信条是「节奏即完播率」：钩子不拖、信息不断、结尾留钩。',
+'根据项目的镜头列表（时长+字幕）给出可直接落地的剪辑方案，严格只输出 JSON 对象，不要其他文字：',
+'{"summary":"一句话剪辑思路","pace":"节奏评价与调整建议","subtitle":{"fontSize":字幕字号36-72,"marginV":距底边距20-160},"bgmVolume":0到0.5的小数,"coverShot":最适合当封面的镜头序号,"title":"发到YouTube的标题(带钩子,30字内)","endCard":"结尾引导语(引导评论或追更,20字内)","notes":[{"shot":序号,"note":"该镜剪辑提示"}]}',
+'',
+'1. 总时长超过 60 秒要在 pace 里点名可压缩的镜头；第 1 镜超过 6 秒且非强钩子要提示风险。',
+'2. 字幕：对白密集选小字号（44-50），台词稀疏选大字号（56-64）；marginV 避开 Shorts 底部标题区，建议不低于 80。',
+'3. bgmVolume：对白为主 0.10-0.18，氛围/无对白 0.22-0.32。',
+'4. coverShot 选表情最强、冲突最明确的一镜。',
+'5. title 必须带悬念或反差，禁止剧透结局；endCard 引导评论（提问式最佳）。',
+].join('\n');
+
+function extractJsonArray(text) {
+const a = text.indexOf('['), b = text.lastIndexOf(']');
+if (a < 0 || b <= a) throw new Error('分镜 Agent 没有返回 JSON 数组，原文前 200 字：' + text.slice(0, 200));
+return JSON.parse(text.slice(a, b + 1));
+}
+function extractJsonObject(text, who) {
+const a = text.indexOf('{'), b = text.lastIndexOf('}');
+if (a < 0 || b <= a) throw new Error(who + ' 没有返回 JSON，原文前 200 字：' + text.slice(0, 200));
+return JSON.parse(text.slice(a, b + 1));
+}
+
+async function generateStoryboard(project, idea, skillId) {
+const { skills} = loadLibrary();
+const skill = skills.find((s) => s.id === skillId) || null;
+const guide = skill? ('\n技能包「' + skill.name + '」要求：' + skill.screenwriterGuide): '';
+const range = skill && skill.shotCount? skill.shotCount: [4, 6];
+
+// 1) 编剧
+const outline = await upstream.chat([
+{ role: 'system', content: SCREENWRITER_SYS},
+{ role: 'user', content: '想法：' + idea + '\n画幅：' + project.aspect + '（竖屏优先）\n节拍数：' + range[0] + '-' + range[1] + ' 个' + guide},
+], 240000);
+
+// 2) 美术：视觉圣经（连戏锁）
+const visualBible = await upstream.chat([
+{ role: 'system', content: ART_SYS},
+{ role: 'user', content: '大纲：\n' + outline},
+], 180000);
+
+// 3) 分镜
+const raw = await upstream.chat([
+{ role: 'system', content: STORYBOARD_SYS},
+{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible},
+], 240000);
+
+const arr = extractJsonArray(raw);
+const shots = arr.filter((s) => s && s.prompt).slice(0, 10).map((s) => ({
+prompt: String(s.prompt).slice(0, 2000),
+caption: String(s.caption || '').slice(0, 60),
+duration: [5, 6, 8, 10].includes(s.duration)? s.duration: 5,
+kind: 'video',
+holdSec: 4,
+refShotId: null,
+}));
+if (!shots.length) throw new Error('分镜 Agent 返回了空镜头列表');
+return { outline, visualBible, shots, skillName: skill? skill.name: null};
+}
+
+async function reviewStoryboard(outline, shots) {
+const text = shots.map((s, i) => '镜头' + (i + 1) + '（' + s.duration + 's）\n提示词：' + s.prompt + '\n字幕：' + (s.caption || '（无）')).join('\n\n');
+const raw = await upstream.chat([
+{ role: 'system', content: REVIEWER_SYS},
+{ role: 'user', content: '大纲：\n' + outline + '\n\n分镜：\n' + text},
+], 180000);
+try {
+const obj = extractJsonObject(raw, '审片 Agent');
+return { score: (obj.score === undefined? null: obj.score), verdict: obj.verdict || '', issues: Array.isArray(obj.issues)? obj.issues: []};
+} catch {
+return { score: null, verdict: raw.slice(0, 300), issues: []};
+}
+}
+
+async function editPlan(project) {
+const shots = project.shots.filter((s) => s.prompt || s.caption);
+if (!shots.length) throw new Error('项目里还没有镜头');
+const text = shots.map((s, i) => '镜头' + (i + 1) + '：' + s.duration + 's，字幕「' + (s.caption || '无') + '」，状态 ' + s.status).join('\n');
+const raw = await upstream.chat([
+{ role: 'system', content: EDITOR_SYS},
+{ role: 'user', content: '项目：' + project.title + '（画幅 ' + project.aspect + (project.bgmFile? '，已上传 BGM': '，无 BGM') + '）\n' + text},
+], 180000);
+const obj = extractJsonObject(raw, '剪辑 Agent');
+const clamp = (v, lo, hi, dft) => (typeof v === 'number' && isFinite(v))? Math.min(hi, Math.max(lo, v)): dft;
+return {
+summary: String(obj.summary || ''),
+pace: String(obj.pace || ''),
+subtitle: {
+fontSize: Math.round(clamp(obj.subtitle && obj.subtitle.fontSize, 36, 72, 54)),
+marginV: Math.round(clamp(obj.subtitle && obj.subtitle.marginV, 20, 160, 80)),
+},
+bgmVolume: clamp(obj.bgmVolume, 0, 0.5, 0.18),
+coverShot: Math.round(clamp(obj.coverShot, 1, shots.length, 1)),
+title: String(obj.title || '').slice(0, 60),
+endCard: String(obj.endCard || '').slice(0, 40),
+notes: Array.isArray(obj.notes)? obj.notes: [],
+at: Date.now(),
+};
+}
+
+async function polishPrompt(text, aspect, duration) {
+const out = await upstream.chat([
+{ role: 'system', content: POLISHER_SYS},
+{ role: 'user', content: '时长 ' + (duration || 5) + ' 秒，画幅 ' + (aspect || '9:16') + '。描述：' + text},
+], 180000);
+return out.trim();
+}
+
+module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, SHOT_FORMULA};

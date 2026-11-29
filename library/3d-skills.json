@@ -1,0 +1,77 @@
+[
+ {
+  "code": "import bpy\n# 清空默认场景\nbpy.ops.object.select_all(action='SELECT')\nbpy.ops.object.delete()\n# 导入模型（换成你的路径，支持 obj/fbx/glb）\nbpy.ops.wm.obj_import(filepath='model.obj')\nobj = bpy.context.selected_objects[0]\n# 居中到原点并落地\nobj.location = (0, 0, 0)\nbpy.ops.object.origin_set(type='ORIGIN_GEOMETRY')",
+  "name": "模型导入与居中",
+  "scene": "外部模型（OBJ/FBX/GLB）进 Blender 的第一步，统一原点方便后续动画"
+ },
+ {
+  "code": "import bpy\ndef add_light(name, type_, loc, energy, size=5):\n    d = bpy.data.lights.new(name, type_)\n    d.energy = energy\n    if type_ == 'AREA': d.shape = 'DISK'; d.size = size\n    o = bpy.data.objects.new(name, d)\n    o.location = loc\n    bpy.context.collection.objects.link(o)\n    return o\n# 主光（暖）+ 补光（冷）+ 轮廓光\nadd_light('Key', 'AREA', (4, -4, 6), 1200)\nadd_light('Fill', 'AREA', (-5, -2, 3), 500)\nadd_light('Rim', 'SPOT', (0, 5, 4), 2000)",
+  "name": "三点布光一键搭建",
+  "scene": "产品/角色展示的标准打光：主光塑形、补光提暗部、轮廓光分离背景"
+ },
+ {
+  "code": "import bpy, math\n# 目标空物体（相机绕它转）\ntarget = bpy.data.objects.new('Target', None)\nbpy.context.collection.objects.link(target)\ncam = bpy.context.scene.camera\ncon = cam.constraints.new('TRACK_TO')\ncon.target = target\n# 第 1 帧在右侧，第 250 帧转满一圈\nfor frame, ang in [(1, 0), (250, math.tau)]:\n    cam.location = (6 * math.sin(ang), -6 * math.cos(ang), 2.5)\n    cam.keyframe_insert('location', frame=frame)\nbpy.context.scene.frame_start, bpy.context.scene.frame_end = 1, 250",
+  "name": "相机环绕动画",
+  "scene": "产品转台、角色展示、场景巡游——相机自动绕主体一圈"
+ },
+ {
+  "code": "import bpy\ns = bpy.context.scene\ns.render.resolution_x, s.render.resolution_y = 1080, 1920\ns.render.resolution_percentage = 100\ns.render.engine = 'BLENDER_EEVEE_NEXT'  # 快速预览；终版换 CYCLES\ns.cycles.samples = 128\ns.render.film_transparent = False\ns.render.filepath = '//render/frame_'\ns.render.image_settings.file_format = 'PNG'",
+  "name": "竖屏 9:16 渲染设置",
+  "scene": "给 Shorts 出图/出序列帧的标准配置（Eevee 预览、CYCLES 终版）"
+ },
+ {
+  "code": "import bpy\nt = bpy.data.objects.new('Title', bpy.data.curves.new('Title', 'FONT'))\nbpy.context.collection.objects.link(t)\nt.data.body = '第 1 集'\nt.data.extrude = 0.08\nt.data.bevel_depth = 0.015\nt.data.align_x = 'CENTER'\n# 转成网格后可加金属材质做片头字\nbpy.context.view_layer.objects.active = t\nbpy.ops.object.convert(target='MESH')",
+  "name": "3D 挤出文字标题",
+  "scene": "片头/集数标题做成立体字，比平面字幕更有短剧质感"
+ },
+ {
+  "code": "import bpy\ndef principled(name, color, metallic, rough):\n    m = bpy.data.materials.new(name)\n    m.use_nodes = True\n    bsdf = m.node_tree.nodes['Principled BSDF']\n    bsdf.inputs['Base Color'].default_value = (*color, 1)\n    bsdf.inputs['Metallic'].default_value = metallic\n    bsdf.inputs['Roughness'].default_value = rough\n    return m\nmat_metal = principled('磨砂金属', (0.72, 0.53, 0.26), 1.0, 0.35)\nmat_frost = principled('磨砂玻璃感', (0.9, 0.95, 1.0), 0.0, 0.6)\n# 用法：obj.data.materials.append(mat_metal)",
+  "name": "常用材质预设（金属/磨砂）",
+  "scene": "产品质感一键到位：磨砂金属、哑光塑料、陶瓷都改这三个参数"
+ },
+ {
+  "code": "import bpy, math\nobj = bpy.context.active_object\nobj.rotation_euler = (0, 0, 0)\nobj.keyframe_insert('rotation_euler', frame=1)\nobj.rotation_euler = (0, 0, math.tau)\nobj.keyframe_insert('rotation_euler', frame=120)\n# 插值改线性，转速恒定不忽快忽慢\nfor fc in obj.animation_data.action.fcurves:\n    for kp in fc.keyframe_points:\n        kp.interpolation = 'LINEAR'",
+  "name": "产品转台旋转动画",
+  "scene": "电商/产品短片标配：主体匀速自转 360°，配环绕光更出片"
+ },
+ {
+  "code": "import bpy\ns = bpy.context.scene\ns.render.film_transparent = True  # 透明背景\ns.render.image_settings.file_format = 'PNG'\ns.render.image_settings.color_mode = 'RGBA'\ns.render.filepath = '//alpha/frame_'\n# 渲染出的透明序列帧可直接在本应用里当图片镜头叠加合成",
+  "name": "透明背景序列帧导出",
+  "scene": "3D 元素（标题、道具、特效）渲成透明 PNG 序列，叠到实拍/AI 镜头上"
+ },
+ {
+  "code": "import bpy, math\ncam = bpy.context.scene.camera\npositions = [(6, -6, 3), (-6, -6, 3), (0, -8, 1.2), (3, 3, 6)]\nfor i, loc in enumerate(positions):\n    cam.location = loc\n    bpy.context.scene.render.filepath = f'//angles/view_{i}.png'\n    bpy.ops.render.render(write_still=True)",
+  "name": "多角度批量渲染",
+  "scene": "同一模型一次出多张不同机位图，挑最好的当 AI 视频首帧参考图"
+ },
+ {
+  "code": "import bpy\n# 给选中物体加刚体，落地碰撞小实验\nobj = bpy.context.active_object\nbpy.context.view_layer.objects.active = obj\nbpy.ops.rigidbody.object_add()\nobj.rigid_body.type = 'ACTIVE'\nobj.rigid_body.collision_shape = 'CONVEX_HULL'\n# 地面再加一个被动刚体平面即可模拟掉落/堆叠\nbpy.context.scene.frame_end = 120\nbpy.ops.ptcache.bake_all(bake=True)",
+  "name": "刚体物理小实验（掉落/堆叠）",
+  "scene": "物理与动画类 Shorts 的素材来源：积木倒塌、产品掉落、球体滚动"
+ },
+ {
+  "name": "灯光氛围预设三件套",
+  "scene": "影棚柔光 / 黄金时刻 / 夜景霓虹——短剧 3D 镜头最常用的三种氛围，一段代码切换",
+  "code": "import bpy\ndef preset(name):\n    # 清掉现有灯光\n    for o in list(bpy.data.objects):\n        if o.type == 'LIGHT': bpy.data.objects.remove(o, do_unlink=True)\n    def add(t, loc, energy, color):\n        d = bpy.data.lights.new('L', t); d.energy = energy; d.color = color\n        if t == 'AREA': d.size = 6\n        o = bpy.data.objects.new('L', d); o.location = loc\n        bpy.context.collection.objects.link(o)\n    if name == 'studio':   # 影棚柔光：大面积光+弱环境\n        add('AREA', (3,-4,5), 1000, (1,1,1)); bpy.context.scene.world.node_tree.nodes['Background'].inputs[1].default_value = 0.25\n    elif name == 'golden': # 黄金时刻：低角度暖阳\n        add('SUN', (5,-3,2), 3.5, (1.0,0.75,0.5))\n    elif name == 'neon':   # 夜景霓虹：粉蓝双色点光\n        add('POINT', (-3,-2,3), 800, (1.0,0.3,0.6)); add('POINT', (3,-1,2), 800, (0.3,0.6,1.0))\npreset('golden')"
+ },
+ {
+  "name": "无头批量渲染（命令行）",
+  "scene": "不用打开界面，后台批量出图/出序列，适合一次渲多个镜头首帧",
+  "code": "# 在终端里运行（不是 Blender 里）：\n# blender -b scene.blend -o //frames/#### -f 1        # 渲单帧\n# blender -b scene.blend -o //frames/#### -a          # 渲全部帧\n# blender -b scene.blend -P batch.py -- arg1 arg2      # 带脚本批量跑\n# 配合多角度批量渲染脚本，可一次产出全部分镜首帧图"
+ },
+ {
+  "name": "渲染自检（黑帧/过曝检查）",
+  "scene": "渲完自动验图：全黑、过曝就报警，避免废图流入剪辑",
+  "code": "import bpy\nimg = bpy.data.images.load('//render/frame_0001.png')\npx = list(img.pixels)[::997]  # 抽样像素\nmean = sum(px) / len(px)\nhot = sum(1 for v in px if v > 0.98) / len(px)\nprint(f'平均亮度 {mean:.3f}，过曝占比 {hot:.1%}')\nassert mean > 0.02, '疑似黑帧！检查灯光/相机'\nassert hot < 0.35, '过曝严重！降低灯光能量'"
+ },
+ {
+  "name": "几何节点程序化散布",
+  "scene": "人群、草地、货架商品等重复元素一键铺满，不用手摆",
+  "code": "import bpy\nobj = bpy.context.active_object\nmod = obj.modifiers.new('Scatter', 'NODES')\nng = bpy.data.node_groups.new('Scatter', 'GeometryNodeTree')\nng.interface.new_socket('Geometry', in_out='INPUT', socket_type='NodeSocketGeometry')\nng.interface.new_socket('Geometry', in_out='OUTPUT', socket_type='NodeSocketGeometry')\nn = ng.nodes; L = ng.links\ngeo_in = n.new('NodeGroupInput'); geo_out = n.new('NodeGroupOutput')\ndist = n.new('GeometryNodeDistributePointsOnFaces')\ndist.inputs['Density'].default_value = 8.0\ninst = n.new('GeometryNodeInstanceOnPoints')\nobj_node = n.new('GeometryNodeObjectInfo')\n# obj_node 的 Object 输入在界面里指定要散布的小物件\nL.new(geo_in.outputs[0], dist.inputs[0])\nL.new(dist.outputs[0], inst.inputs['Points'])\nL.new(obj_node.outputs['Geometry'], inst.inputs['Instance'])\nL.new(inst.outputs[0], geo_out.inputs[0])\nmod.node_group = ng"
+ },
+ {
+  "name": "灰模预演工作流（previs）",
+  "scene": "复杂运镜/走位先用胶囊小人在 Blender 里预演，渲成参考视频喂 AI 生成，走位运镜不翻车",
+  "code": "import bpy\n# 1) 胶囊代理角色：不用真模型，胶囊+颜色区分人物\ndef proxy(name, color, loc):\n    bpy.ops.mesh.primitive_cone_add(radius1=0.35, depth=1.7, location=(loc[0], loc[1], 0.85))\n    o = bpy.context.active_object; o.name = name\n    m = bpy.data.materials.new(name); m.diffuse_color = (*color, 1)\n    o.data.materials.append(m)\n    return o\nrider = proxy('Rider', (1, 0.8, 0), (0, 0, 0))     # 黄=小哥\ngranny = proxy('Granny', (0.7, 0.7, 0.7), (2, 1, 0)) # 灰=奶奶\n# 2) 给代理打关键帧走位，相机按分镜机位摆好\n# 3) Eevee 渲 PNG 序列（快），再用 FFmpeg 技能库合成参考 MP4\n# 4) 参考视频/首帧图上传为镜头参考，提示词里复述同样的走位与运镜"
+ }
+]

@@ -1,0 +1,105 @@
+{
+  "build": {
+    "appId": "studio.musevideo.app",
+    "asarUnpack": [
+      "server/**",
+      "web/**",
+      "library/**"
+    ],
+    "files": [
+      "electron/**",
+      "server/**",
+      "web/**",
+      "library/**",
+      "config.example.json",
+      "package.json"
+    ],
+    "linux": {
+      "extraResources": [
+        {
+          "from": "bin/linux-x64",
+          "to": "bin"
+        },
+        {
+          "filter": [
+            "**/*",
+            "!.venv/**",
+            "!data/**",
+            "!__pycache__/**",
+            "!.git/**"
+          ],
+          "from": "upstream/muse2api",
+          "to": "upstream"
+        }
+      ],
+      "target": "AppImage"
+    },
+    "mac": {
+      "extraResources": [
+        {
+          "from": "bin/darwin-${arch}",
+          "to": "bin"
+        },
+        {
+          "filter": [
+            "**/*",
+            "!.venv/**",
+            "!data/**",
+            "!__pycache__/**",
+            "!.git/**"
+          ],
+          "from": "upstream/muse2api",
+          "to": "upstream"
+        }
+      ],
+      "target": "dmg"
+    },
+    "nsis": {
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "oneClick": false
+    },
+    "productName": "Muse Video Studio",
+    "win": {
+      "extraResources": [
+        {
+          "from": "bin/win32-x64",
+          "to": "bin"
+        },
+        {
+          "filter": [
+            "**/*",
+            "!.venv/**",
+            "!data/**",
+            "!__pycache__/**",
+            "!.git/**"
+          ],
+          "from": "upstream/muse2api",
+          "to": "upstream"
+        }
+      ],
+      "signAndEditExecutable": false,
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    }
+  },
+  "description": "Muse Video Studio — 一体化 AI 短剧创作台：内置 muse2api 引擎与 FFmpeg，分镜生成 + 多智能体编剧 + 自动成片（跨平台桌面 GUI）",
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "license": "MIT",
+  "main": "electron/main.js",
+  "name": "muse-video-studio",
+  "scripts": {
+    "app": "electron .",
+    "dist": "electron-builder",
+    "dist:linux": "electron-builder --linux",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "server": "node server/index.js"
+  },
+  "version": "0.2.3"
+}

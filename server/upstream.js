@@ -1,0 +1,109 @@
+'use strict';
+// muse2api 客户端：OpenAI 兼容接口，鉴权 Authorization: Bearer <MUSE2API_KEY>
+// 已核对的接口（czg86389-hub/muse2api v1.6.x）：
+//   POST /v1/videos            {prompt, duration:5|6|8|10, size:"9:16"|"16:9", images?:[{url}]}
+//                              -> {id, status:"queued"}
+//   GET  /v1/videos/{id}       -> {status:"succeeded", progress, result:{url}} / failed 带 error
+//   POST /v1/images/tasks      同 /v1/images/generations 的 JSON -> 202 {id}
+//   GET  /v1/images/tasks/{id} -> {status:"completed", data:[{url}]} / failed
+//   GET  /v1/media/{filename}  生成的媒体文件（免 key 也可取，带上无妨）
+//   POST /v1/chat/completions  {model:"muse-spark", messages, stream:false}
+const store = require('./store');
+
+function cfg() {
+  const s = store.load().settings;
+  return {
+    base: (s.upstreamBaseUrl || 'http://127.0.0.1:18610').replace(/\/+$/, ''),
+    key: s.upstreamApiKey || '',
+  };
+}
+
+async function req(method, pathName, body, timeoutMs) {
+  const { base, key } = cfg();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs || 30000);
+  try {
+    const res = await fetch(base + pathName, {
+      method,
+      signal: ctl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(key ? { Authorization: 'Bearer ' + key } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch {}
+    if (!res.ok) {
+      const msg = (json && (json.error?.message || json.detail || json.error)) || text.slice(0, 300) || ('HTTP ' + res.status);
+      throw new Error('上游 ' + res.status + '：' + msg);
+    }
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 连通性检测：打开上游根路径/管理页，只判断服务活着，不消耗额度
+async function health() {
+  const { base } = cfg();
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 6000);
+    const res = await fetch(base + '/admin', { signal: ctl.signal });
+    clearTimeout(t);
+    return { ok: res.status < 500, status: res.status, base };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e), base };
+  }
+}
+
+async function createVideo({ prompt, duration, size, refDataUrls }) {
+  const body = { prompt, duration: duration || 5, size: size || '9:16' };
+  if (refDataUrls && refDataUrls.length) {
+    // 本地参考图只能以 data URL 传（上游拒绝私网/本机 URL）
+    body.images = refDataUrls.map((u) => ({ url: u }));
+  }
+  const json = await req('POST', '/v1/videos', body, 60000);
+  if (!json || !json.id) throw new Error('上游未返回视频任务 ID：' + JSON.stringify(json).slice(0, 200));
+  return json.id;
+}
+
+async function pollVideo(taskId) {
+  return req('GET', '/v1/videos/' + encodeURIComponent(taskId), null, 30000);
+}
+
+async function createImageTask({ prompt, size, refDataUrls }) {
+  const body = { model: 'muse-image', prompt, size: size || '9:16', response_format: 'url' };
+  if (refDataUrls && refDataUrls.length) body.images = refDataUrls.map((u) => ({ url: u }));
+  const json = await req('POST', '/v1/images/tasks', body, 60000);
+  if (!json || !json.id) throw new Error('上游未返回图片任务 ID：' + JSON.stringify(json).slice(0, 200));
+  return json.id;
+}
+
+async function pollImageTask(taskId) {
+  return req('GET', '/v1/images/tasks/' + encodeURIComponent(taskId), null, 30000);
+}
+
+// 把上游返回的媒体 URL 下载到本地文件（result.url 可能是上游绝对地址）
+async function downloadMedia(url, destPath) {
+  const { base, key } = cfg();
+  let full = url;
+  if (url.startsWith('/')) full = base + url;
+  const res = await fetch(full, { headers: key ? { Authorization: 'Bearer ' + key } : {} });
+  if (!res.ok) throw new Error('下载生成结果失败 HTTP ' + res.status);
+  const buf = Buffer.from(await res.arrayBuffer());
+  require('fs').writeFileSync(destPath, buf);
+  return buf.length;
+}
+
+// 对话补全：POST /v1/chat/completions {model:"muse-spark"}，多智能体流水线用
+async function chat(messages, timeoutMs) {
+  const json = await req('POST', '/v1/chat/completions', { model: 'muse-spark', messages, stream: false }, timeoutMs || 180000);
+  const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+  if (!content) throw new Error('上游对话没有返回内容：' + JSON.stringify(json).slice(0, 200));
+  return content;
+}
+
+module.exports = { health, createVideo, pollVideo, createImageTask, pollImageTask, downloadMedia, cfg, chat };

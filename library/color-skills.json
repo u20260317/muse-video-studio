@@ -1,0 +1,68 @@
+[
+ {
+  "id": "film",
+  "name": "复古胶片",
+  "scene": "剧情短片、回忆段落：降饱和+暗角+轻微颗粒感",
+  "vf": "eq=contrast=1.08:saturation=0.82:gamma=0.98,vignette=PI/5"
+ },
+ {
+  "id": "teal",
+  "name": "青橙电影感",
+  "scene": "都市夜景、悬疑感：阴影偏青、肤色偏橙的好莱坞标配",
+  "vf": "colorbalance=rs=-0.08:gs=0.02:bs=0.12:rm=0.02:bm=-0.02:rh=0.10:gh=0.04:bh=-0.08,eq=saturation=1.15:contrast=1.05"
+ },
+ {
+  "id": "vivid",
+  "name": "鲜活明亮",
+  "scene": "带货、美食、生活类：提饱和和对比，画面更抓眼",
+  "vf": "eq=saturation=1.35:contrast=1.08:brightness=0.02"
+ },
+ {
+  "id": "jp",
+  "name": "日系清新",
+  "scene": "治愈系、校园、日常 vlog：高亮度低对比、轻微偏蓝",
+  "vf": "eq=brightness=0.06:contrast=0.92:saturation=0.85,colorbalance=bs=0.06:rs=-0.02"
+ },
+ {
+  "id": "noir",
+  "name": "黑白悬疑",
+  "scene": "悬疑开场、闪回、强调情绪时短暂使用",
+  "vf": "hue=s=0,eq=contrast=1.15"
+ },
+ {
+  "id": "night",
+  "name": "夜景增强",
+  "scene": "夜拍发灰发暗：压黑位、提亮部、轻去噪",
+  "vf": "eq=brightness=0.03:contrast=1.12:saturation=1.1,hqdn3d=1.5:1.5:6:6"
+ },
+ {
+  "id": "warm",
+  "name": "暖阳午后",
+  "scene": "温情故事、亲子、宠物：整体偏暖、柔光感",
+  "vf": "colorbalance=rs=0.08:gs=0.02:bs=-0.08,eq=saturation=1.12:brightness=0.02"
+ },
+ {
+  "id": "cold",
+  "name": "冷峻疏离",
+  "scene": "职场、医疗、科幻感：降温降饱和",
+  "vf": "colorbalance=bs=0.10:rs=-0.05,eq=saturation=0.88:contrast=1.06"
+ },
+ {
+  "id": "threat",
+  "name": "威胁·暗青橙",
+  "scene": "悬疑、危机段落：压暗+强青橙对冲，不安感拉满",
+  "vf": "colorbalance=rs=-0.12:bs=0.16:rh=0.12:bh=-0.10,eq=saturation=1.1:contrast=1.12:brightness=-0.03"
+ },
+ {
+  "id": "kodak",
+  "name": "怀旧·柯达金",
+  "scene": "回忆、年代戏：暖金褪色、柔光晕",
+  "vf": "eq=saturation=0.78:contrast=0.95:brightness=0.03,colorbalance=rs=0.10:gs=0.04:bs=-0.10,vignette=PI/6"
+ },
+ {
+  "id": "goldenwin",
+  "name": "胜利·金色时刻",
+  "scene": "成功、团圆、产品高光：明亮暖金、通透",
+  "vf": "eq=brightness=0.04:saturation=1.18:contrast=1.04,colorbalance=rs=0.07:gs=0.03:bs=-0.06"
+ }
+]

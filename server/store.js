@@ -1,0 +1,55 @@
+'use strict';
+// 极简 JSON 持久化：单文件 data/db.json，内存缓存 + 防抖落盘。单机单用户场景足够。
+const fs = require('fs');
+const path = require('path');
+
+// 桌面版（Electron）会通过 MVS_DATA_DIR 把数据目录指到 userData（可写），脚本版默认用项目内 data/
+const DATA_DIR = process.env.MVS_DATA_DIR || path.join(__dirname, '..', 'data');
+const DB_FILE = path.join(DATA_DIR, 'db.json');
+
+function defaultDb() {
+  return {
+    settings: {
+      upstreamBaseUrl: 'http://127.0.0.1:18610',
+      upstreamApiKey: '',
+    },
+    projects: [], // {id,title,aspect,bgmFile,createdAt,shots:[shot]}
+    exports: [],  // {id,projectId,file,srtFile,createdAt,shotsUsed}
+  };
+}
+
+let db = null;
+let saveTimer = null;
+
+function load() {
+  if (db) return db;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  for (const sub of ['media', 'exports', 'uploads', 'tmp']) {
+    fs.mkdirSync(path.join(DATA_DIR, sub), { recursive: true });
+  }
+  try {
+    db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    if (!db.projects) db = defaultDb();
+  } catch {
+    db = defaultDb();
+    persist();
+  }
+  return db;
+}
+
+function persist() {
+  const tmp = DB_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8');
+  fs.renameSync(tmp, DB_FILE);
+}
+
+function save() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; try { persist(); } catch {} }, 150);
+}
+
+function uid(prefix) {
+  return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+module.exports = { load, save, uid, DATA_DIR };

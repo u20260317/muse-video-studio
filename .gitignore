@@ -1,0 +1,11 @@
+# 运行时数据（素材、成片、数据库）不进仓库
+data/
+# 本地配置（含上游 Key）不进仓库
+config.json
+# 上游 muse2api 是独立项目，用 git clone 获取，不打包进本仓库
+upstream/
+node_modules/
+dist/
+*.log
+.DS_Store
+bin/

@@ -1,0 +1,57 @@
+[
+ {
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=fade:duration=0.5:offset=4.5\" {out}",
+  "name": "淡入淡出 fade",
+  "scene": "最稳妥的万能转场（offset = 第一段时长 - 转场时长）"
+ },
+ {
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=fadeblack:duration=0.6:offset=4.4\" {out}",
+  "name": "黑场过渡 fadeblack",
+  "scene": "时间跳跃、场景大切换、章节感"
+ },
+ {
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=smoothleft:duration=0.5:offset=4.5\" {out}",
+  "name": "平滑左移 smoothleft",
+  "scene": "同场景换机位、跟随人物移动方向"
+ },
+ {
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=wipeup:duration=0.4:offset=4.6\" {out}",
+  "name": "上擦 wipeup",
+  "scene": "从地面到天空、从脚到脸的揭示感"
+ },
+ {
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=circleopen:duration=0.6:offset=4.4\" {out}",
+  "name": "圆形展开 circleopen",
+  "scene": "聚焦新主体、梦境进入、回忆开始"
+ },
+ {
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=pixelize:duration=0.5:offset=4.5\" {out}",
+  "name": "像素化 pixelize",
+  "scene": "科技感、游戏感、故障风转场"
+ },
+ {
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=dissolve:duration=0.8:offset=4.2\" {out}",
+  "name": "叠化 dissolve",
+  "scene": "回忆、梦境、时间流逝的柔和过渡"
+ },
+ {
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=radial:duration=0.6:offset=4.4\" {out}",
+  "name": "放射 radial",
+  "scene": "时钟/时间主题、转盘式悬念推进"
+ },
+ {
+  "name": "快速滑移（甩镜感）",
+  "scene": "快节奏切换、跟随快速运动，duration 压到 0.13 秒最有甩感",
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=slideleft:duration=0.13:offset=4.87\" {out}"
+ },
+ {
+  "name": "圆形裁切 circlecrop",
+  "scene": "聚焦圆心主体、望远镜/偷窥视角转场",
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=circlecrop:duration=0.6:offset=4.4\" {out}"
+ },
+ {
+  "name": "左侧揭示 revealleft",
+  "scene": "像拉开幕布一样揭示新场景，仪式感开场",
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"xfade=transition=revealleft:duration=0.7:offset=4.3\" {out}"
+ }
+]

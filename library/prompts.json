@@ -1,0 +1,82 @@
+[
+ {
+  "aspect": "9:16",
+  "category": "公式",
+  "duration": 10,
+  "name": "镜头简报公式（万能模板）",
+  "prompt": "[10s + 9:16]. [SUBJECT] performs [VISIBLE ACTION] in [SETTING]. Camera: [FRAMING + MOVE]. Beats: [TIMED ACTIONS]. Audio: [DIALOGUE + FOLEY + AMBIENCE]. Preserve: [IDENTITY / PRODUCT / LAYOUT]. Avoid: [FAILURE MODES].",
+  "source": "museAPI-video 灵感库收录的镜头简报公式（CC BY 4.0 署名）"
+ },
+ {
+  "aspect": "9:16",
+  "category": "剧情短片",
+  "duration": 8,
+  "name": "深夜便利店·陌生人的伞",
+  "prompt": "[8s + 9:16]. A young woman in a beige trench coat, soaked by rain, hesitates at the door of a 24-hour convenience store at 2 a.m. Camera: medium shot, slow push-in. Beats: she shakes rain off her sleeves; the store clerk silently slides a dry towel and a hot can of coffee across the counter; she looks up, surprised, and smiles faintly. Audio: rain on the awning, fridge hum, soft piano note at the end. Preserve: warm yellow store light against cold blue rainy street. Avoid: extra people, distorted hands, text artifacts.",
+  "source": "内置原创示例"
+ },
+ {
+  "aspect": "9:16",
+  "category": "剧情短片",
+  "duration": 10,
+  "name": "反转开场·外卖小哥的秘密",
+  "prompt": "[10s + 9:16]. A food delivery rider in a yellow helmet stops his e-bike in front of a luxury villa, but instead of delivering, he takes out a worn notebook and writes something down. Camera: close-up on his face, then quick pan to the notebook. Beats: he glances at the villa window; an elderly woman inside notices him and waves with a smile; he writes 'Day 37: she ate well today' in the notebook. Audio: evening cicadas, distant traffic, pen scratching paper. Preserve: the notebook as the emotional anchor. Avoid: readable text close-ups, extra fingers, face distortion.",
+  "source": "内置原创示例"
+ },
+ {
+  "aspect": "9:16",
+  "category": "沉浸视角",
+  "duration": 8,
+  "name": "POV·清晨的城市苏醒",
+  "prompt": "[8s + 9:16]. First-person POV walking through a quiet old street market at dawn. Camera: steady handheld POV, natural head movement. Beats: steam rises from a soy-milk stall; the vendor flips scallion pancakes on a hot griddle; a cat stretches on a stack of vegetable crates and looks into the lens. Audio: sizzling oil, bicycle bell, distant radio exercise music. Preserve: golden dawn light, authentic street detail. Avoid: visible hands of the camera operator, warped faces, modern signage.",
+  "source": "内置原创示例"
+ },
+ {
+  "aspect": "9:16",
+  "category": "产品广告",
+  "duration": 8,
+  "name": "产品特写·雨滴与光泽",
+  "prompt": "[8s + 9:16]. Macro shot of a matte-black thermos bottle on wet slate after rain, water droplets rolling down its surface. Camera: extreme close-up, slow orbital move. Beats: a single droplet slides and merges with another; morning light sweeps across the logo area; a hand enters frame and picks it up in one smooth motion. Audio: soft rain residue dripping, subtle metallic click. Preserve: product shape and matte texture, no deformation. Avoid: warped logo, extra objects, cartoon look.",
+  "source": "内置原创示例"
+ },
+ {
+  "aspect": "9:16",
+  "category": "物理与动画",
+  "duration": 6,
+  "name": "物理感·多米诺城市",
+  "prompt": "[6s + 9:16]. A miniature city made of colorful wooden blocks on a desk, one block tips over and starts a chain reaction. Camera: low angle tracking shot following the falling wave. Beats: blocks cascade around a corner; a tiny paper bridge collapses last; final block lands upright revealing a painted star. Audio: crisp wooden clicks accelerating, soft whoosh at the end. Preserve: realistic physics and timing. Avoid: blocks floating, merging shapes, speed ramping.",
+  "source": "内置原创示例"
+ },
+ {
+  "name": "三维动画·小机器人的快递",
+  "category": "3D动画",
+  "duration": 8,
+  "aspect": "9:16",
+  "prompt": "[8s + 9:16]. Pixar-style 3D animation: a small round delivery robot with a glowing blue eye struggles to carry a parcel taller than itself through a rainy neon alley. Camera: low angle tracking shot. Beats: it slips on a puddle and catches the parcel at the last moment; a stray cat watches, unimpressed; the robot salutes the cat proudly. Audio: cute servo whirs, rain, a tiny triumphant beep melody. Preserve: consistent 3D render style, glossy plastic and metal materials. Avoid: photorealism, style switching, extra limbs, warped text on the parcel.",
+  "source": "内置原创示例"
+ },
+ {
+  "name": "等距视角·微缩咖啡馆",
+  "category": "3D动画",
+  "duration": 6,
+  "aspect": "9:16",
+  "prompt": "[6s + 9:16]. Isometric 3D miniature diorama of a cozy coffee shop at dusk, cutaway view. Camera: slow orbital move around the diorama. Beats: tiny barista pours latte art; string lights flicker on one by one; a miniature customer waves from the window seat. Audio: soft cafe jazz, gentle cup clinks. Preserve: isometric angle, pastel palette, toy-like proportions. Avoid: photorealistic people, camera angle drift, objects clipping through walls.",
+  "source": "内置原创示例"
+ },
+ {
+  "name": "黏土定格·月亮邮局",
+  "category": "3D动画",
+  "duration": 8,
+  "aspect": "9:16",
+  "prompt": "[8s + 9:16]. Claymation stop-motion look: a clay postman in a blue cap delivers a letter to a tiny house on a crescent moon. Camera: gentle push-in with slight handmade wobble. Beats: he tiptoes across a star bridge; the letter glows and floats the last meter into the mailbox; the moon house window lights up warm. Audio: soft clay squish sounds, music-box lullaby. Preserve: visible fingerprints in clay, stop-motion frame rhythm at 12fps feel. Avoid: smooth CGI motion, photorealism, melting shapes.",
+  "source": "内置原创示例"
+ },
+ {
+  "name": "产品3D·耳机旋转展示",
+  "category": "产品广告",
+  "duration": 6,
+  "aspect": "9:16",
+  "prompt": "[6s + 9:16]. Sleek 3D product render of matte-white wireless earbuds case floating over a dark studio backdrop with a soft rim light. Camera: slow 360-degree orbit. Beats: the case opens by itself, earbuds rise slightly with a magnetic feel; a light sweep travels across the glossy surface; case closes with a soft click. Audio: minimal electronic hum, soft magnetic click. Preserve: product shape and proportions, clean reflections, no deformation. Avoid: warped logo, extra parts, busy background, cartoon shading.",
+  "source": "内置原创示例"
+ }
+]

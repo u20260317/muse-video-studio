@@ -1,0 +1,366 @@
+'use strict';
+// 平台后端：纯 Node 内置 http，零 npm 依赖。
+// API:
+//   GET    /api/state                      全部状态（设置/项目/导出/环境检测）
+//   POST   /api/settings                   {upstreamBaseUrl, upstreamApiKey}
+//   POST   /api/settings/test              测试上游连通性
+//   POST   /api/projects                   {title, aspect}
+//   PATCH  /api/projects/:id               {title, aspect, bgmFile}
+//   DELETE /api/projects/:id
+//   POST   /api/projects/:id/shots         {prompt, caption, kind, duration, holdSec, refShotId}
+//   PATCH  /api/projects/:id/shots/:sid    同上字段
+//   DELETE /api/projects/:id/shots/:sid
+//   POST   /api/projects/:id/shots/:sid/move {dir:-1|1}
+//   POST   /api/shots/:sid/generate        入队生成
+//   POST   /api/projects/:id/generate-all  全部入队
+//   POST   /api/shots/:sid/upload          原始文件体上传为镜头素材（mp4/webp/png/jpg）
+//   POST   /api/projects/:id/bgm           原始文件体上传 BGM（mp3/wav/m4a）
+//   POST   /api/projects/:id/export        FFmpeg 成片，返回导出记录
+//   GET    /media/:file  /exports/:file    静态文件
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { URL } = require('url');
+const store = require('./store');
+const upstream = require('./upstream');
+const queue = require('./queue');
+const edit = require('./edit');
+const agents = require('./agents');
+
+const ROOT = path.join(__dirname, '..');
+const WEB_DIR = path.join(ROOT, 'web');
+
+let config = { port: 8787, edit: { bgmVolume: 0.18, fps: 30, subtitleFontSize: 54, videoBitrate: '8M' } };
+try {
+  const cfgPath = path.join(ROOT, 'config.json');
+  const src = fs.existsSync(cfgPath) ? cfgPath : path.join(ROOT, 'config.example.json');
+  const parsed = JSON.parse(fs.readFileSync(src, 'utf8'));
+  config = { ...config, ...parsed, edit: { ...config.edit, ...(parsed.edit || {}) } };
+} catch (e) {
+  console.error('读取 config 失败，用默认值：', e.message);
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.mp4': 'video/mp4', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.srt': 'text/plain; charset=utf-8', '.mp3': 'audio/mpeg',
+  '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+};
+
+function send(res, code, obj) {
+  const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': typeof obj === 'string' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8' });
+  res.end(body);
+}
+function sendFile(res, filePath) {
+  if (!fs.existsSync(filePath)) return send(res, 404, { error: '文件不存在' });
+  const ext = path.extname(filePath).toLowerCase();
+  const stat = fs.statSync(filePath);
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': stat.size });
+  fs.createReadStream(filePath).pipe(res);
+}
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > (limit || 10 * 1024 * 1024)) { reject(new Error('请求体过大')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJson(req) {
+  const buf = await readBody(req);
+  if (!buf.length) return {};
+  return JSON.parse(buf.toString('utf8'));
+}
+
+let envCache = null;
+async function envInfo() {
+  if (envCache) return envCache;
+  const ff = await edit.checkFfmpeg();
+  envCache = { ffmpeg: ff, node: process.version, platform: process.platform };
+  return envCache;
+}
+
+function readUpstreamStatus() {
+  const f = process.env.MVS_UPSTREAM_STATUS_FILE;
+  if (!f) return null;
+  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; }
+}
+function tailLines(file, n) {
+  try { return fs.readFileSync(file, 'utf8').split(/\r?\n/).slice(-n).join('\n'); }
+  catch { return '（暂无日志）'; }
+}
+
+async function handleApi(req, res, parts) {
+  const db = store.load();
+  const [, , a, b, c, d, e] = parts; // /api/...
+
+  if (a === 'state' && req.method === 'GET') {
+    const env = await envInfo();
+    const { upstreamApiKey, ...safeSettings } = db.settings;
+    return send(res, 200, {
+      settings: { ...safeSettings, upstreamApiKeySet: !!upstreamApiKey },
+      projects: db.projects, exports: db.exports, env,
+      upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
+      upstreamStatus: readUpstreamStatus(),
+    });
+  }
+  if (a === 'upstream-log' && req.method === 'GET') {
+    const files = (process.env.MVS_UPSTREAM_LOG_FILES || '').split(path.delimiter).filter(Boolean);
+    const text = files.map((f) => '===== ' + path.basename(f) + ' =====\n' + tailLines(f, 80)).join('\n');
+    return send(res, 200, { text: text || '（无日志文件）' });
+  }
+  if (a === 'settings' && b === 'test' && req.method === 'POST') {
+    return send(res, 200, await upstream.health());
+  }
+  if (a === 'settings' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (typeof body.upstreamBaseUrl === 'string' && body.upstreamBaseUrl.trim()) db.settings.upstreamBaseUrl = body.upstreamBaseUrl.trim();
+    if (typeof body.upstreamApiKey === 'string' && body.upstreamApiKey.trim()) db.settings.upstreamApiKey = body.upstreamApiKey.trim();
+    store.save();
+    return send(res, 200, { ok: true });
+  }
+
+  if (a === 'library' && req.method === 'GET') {
+    return send(res, 200, agents.loadLibrary());
+  }
+  if (a === 'agents' && b === 'polish' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (!body.text || !String(body.text).trim()) return send(res, 400, { error: '先写点描述' });
+    try {
+      const prompt = await agents.polishPrompt(String(body.text), body.aspect, body.duration);
+      return send(res, 200, { prompt });
+    } catch (err) {
+      return send(res, 500, { error: String(err.message || err) });
+    }
+  }
+
+  if (a === 'exports' && b && c === 'tool' && req.method === 'POST') {
+    const rec = db.exports.find((e) => e.id === b);
+    if (!rec) return send(res, 404, { error: '成片不存在' });
+    const body = await readJson(req);
+    try {
+      const out = await edit.exportTool(rec, String(body.tool || ''));
+      const labels = { thumbnail: '封面', loudnorm: '响度标准化', compress: '压缩版' };
+      const toolLabel = labels[body.tool] || (String(body.tool).startsWith('grade-') ? '调色-' + String(body.tool).slice(6) : body.tool);
+      const derived = {
+        id: store.uid('exp'), projectId: rec.projectId,
+        projectTitle: rec.projectTitle + '（' + toolLabel + '）',
+        createdAt: Date.now(), file: out.file, srtFile: null, coverFile: null, derivedFrom: rec.id,
+      };
+      db.exports.unshift(derived); store.save();
+      return send(res, 200, derived);
+    } catch (err) {
+      return send(res, 500, { error: String(err.message || err) });
+    }
+  }
+
+  if (a === 'projects' && req.method === 'POST' && !b) {
+    const body = await readJson(req);
+    const p = {
+      id: store.uid('proj'), title: (body.title || '未命名短剧').slice(0, 80),
+      aspect: ['9:16', '16:9', '1:1'].includes(body.aspect) ? body.aspect : '9:16',
+      bgmFile: null, createdAt: Date.now(), shots: [],
+    };
+    db.projects.unshift(p); store.save();
+    return send(res, 201, p);
+  }
+
+  if (a === 'projects' && b) {
+    const project = db.projects.find((p) => p.id === b);
+    if (!project) return send(res, 404, { error: '项目不存在' });
+
+    if (req.method === 'DELETE' && !c) {
+      db.projects = db.projects.filter((p) => p.id !== b); store.save();
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'PATCH' && !c) {
+      const body = await readJson(req);
+      if (body.title) project.title = String(body.title).slice(0, 80);
+      if (['9:16', '16:9', '1:1'].includes(body.aspect)) project.aspect = body.aspect;
+      if ('bgmFile' in body) project.bgmFile = body.bgmFile || null;
+      store.save();
+      return send(res, 200, project);
+    }
+    if (c === 'bgm' && req.method === 'POST') {
+      const ext = (req.headers['x-file-ext'] || '.mp3').toLowerCase();
+      if (!['.mp3', '.wav', '.m4a', '.ogg'].includes(ext)) return send(res, 400, { error: 'BGM 只支持 mp3/wav/m4a/ogg' });
+      const buf = await readBody(req, 60 * 1024 * 1024);
+      const name = project.id + '_bgm' + ext;
+      fs.writeFileSync(path.join(store.DATA_DIR, 'uploads', name), buf);
+      project.bgmFile = name; store.save();
+      return send(res, 200, { ok: true, bgmFile: name });
+    }
+    if (c === 'generate-all' && req.method === 'POST') {
+      let n = 0;
+      for (const s of project.shots) {
+        if (s.status !== 'done' && s.prompt) { s.status = 'queued'; queue.enqueue(s.id); n++; }
+      }
+      store.save();
+      return send(res, 200, { ok: true, queued: n });
+    }
+    if (c === 'export' && req.method === 'POST') {
+      try {
+        const result = await edit.exportProject(project, config.edit);
+        const rec = { id: store.uid('exp'), projectId: project.id, projectTitle: project.title, createdAt: Date.now(), ...result };
+        db.exports.unshift(rec); store.save();
+        return send(res, 200, rec);
+      } catch (err) {
+        return send(res, 500, { error: String(err.message || err) });
+      }
+    }
+    if (c === 'ai-edit-plan' && req.method === 'POST') {
+      try {
+        const plan = await agents.editPlan(project);
+        project.editPlan = plan;
+        store.save();
+        return send(res, 200, { ok: true, editPlan: plan });
+      } catch (err) {
+        return send(res, 500, { error: '剪辑 Agent 失败：' + String(err.message || err) });
+      }
+    }
+    if (c === 'ai-review' && req.method === 'POST') {
+      const shots = project.shots.filter((s) => s.prompt);
+      if (!shots.length) return send(res, 400, { error: '项目里还没有带提示词的镜头' });
+      try {
+        const outline = (project.agentLog && project.agentLog[0] && project.agentLog[0].outline) || project.title;
+        const review = await agents.reviewStoryboard(outline, shots);
+        return send(res, 200, { ok: true, review });
+      } catch (err) {
+        return send(res, 500, { error: '审片失败：' + String(err.message || err) });
+      }
+    }
+    if (c === 'ai-storyboard' && req.method === 'POST') {
+      const body = await readJson(req);
+      if (!body.idea || !String(body.idea).trim()) return send(res, 400, { error: '先写一句话想法' });
+      try {
+        const result = await agents.generateStoryboard(project, String(body.idea).slice(0, 500), body.skillId || null);
+        const created = result.shots.map((s) => {
+          const shot = {
+            id: store.uid('shot'), prompt: s.prompt, caption: s.caption, kind: s.kind,
+            duration: s.duration, holdSec: s.holdSec, refShotId: null,
+            status: 'idle', progress: 0, mediaFile: null, error: null, upstreamTaskId: null, updatedAt: Date.now(),
+          };
+          project.shots.push(shot);
+          return shot;
+        });
+        project.agentLog = project.agentLog || [];
+        project.agentLog.unshift({ at: Date.now(), idea: String(body.idea).slice(0, 200), skillName: result.skillName, outline: result.outline, visualBible: result.visualBible, shotsCreated: created.length });
+        project.agentLog = project.agentLog.slice(0, 5);
+        store.save();
+        let review = null;
+        try { review = await agents.reviewStoryboard(result.outline, created); } catch {}
+        if (review) {
+          project.agentLog[0].review = review;
+          store.save();
+        }
+        return send(res, 200, { ok: true, outline: result.outline, visualBible: result.visualBible, shots: created, review });
+      } catch (err) {
+        return send(res, 500, { error: 'AI 分镜失败：' + String(err.message || err) });
+      }
+    }
+    if (c === 'shots' && req.method === 'POST' && !d) {
+      const body = await readJson(req);
+      const shot = {
+        id: store.uid('shot'),
+        prompt: String(body.prompt || '').slice(0, 2000),
+        caption: String(body.caption || '').slice(0, 200),
+        kind: body.kind === 'image' ? 'image' : 'video',
+        duration: [5, 6, 8, 10].includes(body.duration) ? body.duration : 5,
+        holdSec: Math.min(30, Math.max(1, body.holdSec || 4)),
+        refShotId: body.refShotId || null,
+        status: 'idle', progress: 0, mediaFile: null, error: null,
+        upstreamTaskId: null, updatedAt: Date.now(),
+      };
+      project.shots.push(shot); store.save();
+      return send(res, 201, shot);
+    }
+    if (c === 'shots' && d) {
+      const idx = project.shots.findIndex((s) => s.id === d);
+      if (idx < 0) return send(res, 404, { error: '镜头不存在' });
+      const shot = project.shots[idx];
+      if (req.method === 'DELETE' && !e) {
+        project.shots.splice(idx, 1); store.save();
+        return send(res, 200, { ok: true });
+      }
+      if (req.method === 'PATCH' && !e) {
+        const body = await readJson(req);
+        if (typeof body.prompt === 'string') shot.prompt = body.prompt.slice(0, 2000);
+        if (typeof body.caption === 'string') shot.caption = body.caption.slice(0, 200);
+        if (body.kind === 'image' || body.kind === 'video') shot.kind = body.kind;
+        if ([5, 6, 8, 10].includes(body.duration)) shot.duration = body.duration;
+        if (body.holdSec) shot.holdSec = Math.min(30, Math.max(1, body.holdSec));
+        if ('refShotId' in body) shot.refShotId = body.refShotId || null;
+        store.save();
+        return send(res, 200, shot);
+      }
+      if (e === 'move' && req.method === 'POST') {
+        const body = await readJson(req);
+        const j = idx + (body.dir === -1 ? -1 : 1);
+        if (j < 0 || j >= project.shots.length) return send(res, 400, { error: '已经到头了' });
+        [project.shots[idx], project.shots[j]] = [project.shots[j], project.shots[idx]];
+        store.save();
+        return send(res, 200, { ok: true });
+      }
+    }
+    return send(res, 404, { error: '接口不存在' });
+  }
+
+  if (a === 'shots' && b) {
+    if (c === 'generate' && req.method === 'POST') {
+      let found = null;
+      for (const p of db.projects) { const s = p.shots.find((x) => x.id === b); if (s) found = s; }
+      if (!found) return send(res, 404, { error: '镜头不存在' });
+      if (!found.prompt) return send(res, 400, { error: '镜头还没有提示词' });
+      found.status = 'queued'; store.save();
+      queue.enqueue(b);
+      return send(res, 200, { ok: true });
+    }
+    if (c === 'upload' && req.method === 'POST') {
+      const ext = (req.headers['x-file-ext'] || '').toLowerCase();
+      if (!['.mp4', '.mov', '.webm', '.webp', '.png', '.jpg', '.jpeg'].includes(ext)) {
+        return send(res, 400, { error: '只支持 mp4/mov/webm/webp/png/jpg' });
+      }
+      let found = null;
+      for (const p of db.projects) { const s = p.shots.find((x) => x.id === b); if (s) found = s; }
+      if (!found) return send(res, 404, { error: '镜头不存在' });
+      const buf = await readBody(req, 200 * 1024 * 1024);
+      const name = b + ext;
+      fs.writeFileSync(path.join(store.DATA_DIR, 'media', name), buf);
+      found.mediaFile = name; found.status = 'done'; found.error = null;
+      store.save();
+      return send(res, 200, { ok: true, mediaFile: name });
+    }
+  }
+  return send(res, 404, { error: '接口不存在' });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const parts = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    if (parts[0] === 'api') return await handleApi(req, res, ['', ...parts]);
+    if (parts[0] === 'media' && parts[1]) return sendFile(res, path.join(store.DATA_DIR, 'media', path.basename(parts[1])));
+    if (parts[0] === 'exports' && parts[1]) return sendFile(res, path.join(store.DATA_DIR, 'exports', path.basename(parts[1])));
+    const rel = parts.length ? parts.join('/') : 'index.html';
+    const filePath = path.join(WEB_DIR, rel);
+    if (!filePath.startsWith(WEB_DIR)) return send(res, 403, 'forbidden');
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) return sendFile(res, filePath);
+    return sendFile(res, path.join(WEB_DIR, 'index.html'));
+  } catch (err) {
+    return send(res, 500, { error: String(err.message || err) });
+  }
+});
+
+store.load();
+queue.recoverStale();
+server.listen(config.port, '127.0.0.1', () => {
+  fs.writeFileSync(path.join(store.DATA_DIR, 'server.pid'), String(process.pid));
+  console.log('');
+  console.log('  Muse Video Studio 已启动');
+  console.log('  平台地址（复制到 Chromium 里打开）：http://127.0.0.1:' + config.port);
+  console.log('  上游 muse2api 面板：' + store.load().settings.upstreamBaseUrl + '/admin');
+  console.log('  停止：运行 stop.bat / stop.sh，或直接关掉这个窗口');
+  console.log('');
+});

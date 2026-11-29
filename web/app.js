@@ -1,0 +1,481 @@
+'use strict';
+let state = null;
+let library = null;
+let currentId = null;
+const $ = (id) => document.getElementById(id);
+
+function toast(msg, isErr) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'show' + (isErr ? ' err' : '');
+  setTimeout(() => { t.className = ''; }, 3400);
+}
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || ('HTTP ' + res.status));
+  return json;
+}
+async function refresh() {
+  state = await api('GET', '/api/state');
+  if (!library) {
+    try { library = await api('GET', '/api/library'); renderLibrary(); } catch {}
+  }
+  render();
+}
+function renderLibrary() {
+  if (!library) return;
+  const sel = $('aiSkill');
+  sel.innerHTML = '<option value="">无技能包（自由发挥）</option>';
+  for (const s of library.skills) {
+    const o = document.createElement('option');
+    o.value = s.id; o.textContent = '技能：' + s.name; o.title = s.description || '';
+    sel.appendChild(o);
+  }
+  const lib = $('promptLib');
+  lib.innerHTML = '';
+  for (const item of library.prompts) {
+    const div = document.createElement('div');
+    div.className = 'libitem';
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = `[${item.category}] ${item.name} · ${item.duration}s · ${item.aspect}`;
+    const p = document.createElement('div');
+    p.className = 'p'; p.textContent = item.prompt;
+    const row = document.createElement('div');
+    row.className = 'row';
+    const use = document.createElement('button');
+    use.className = 'btn small primary'; use.textContent = '套用';
+    use.onclick = () => {
+      $('nsPrompt').value = item.prompt;
+      $('nsDuration').value = String(item.duration || 5);
+      $('nsPrompt').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      toast('已填入，可改后再添加');
+    };
+    const s = document.createElement('span');
+    s.className = 's'; s.textContent = '来源：' + (item.source || '内置');
+    row.appendChild(use); row.appendChild(s);
+    div.appendChild(t); div.appendChild(p); div.appendChild(row);
+    lib.appendChild(div);
+  }
+  // 虚拟剧组
+  const rl = $('roleLib');
+  rl.innerHTML = '';
+  for (const r of library.roles || []) {
+    const div = document.createElement('div');
+    div.className = 'libitem';
+    const t = document.createElement('div');
+    t.className = 't'; t.textContent = r.name;
+    const p = document.createElement('div');
+    p.className = 'p'; p.textContent = r.duty + '｜要点：' + (r.keyRules || []).join('；');
+    div.appendChild(t); div.appendChild(p);
+    rl.appendChild(div);
+  }
+  // 运镜库 / 负面词库：点击追加片段到提示词框
+  const fillChips = (el, items, makeText) => {
+    el.innerHTML = '';
+    for (const it of items || []) {
+      const b = document.createElement('button');
+      b.className = 'btn small ghost'; b.textContent = it.name; b.title = it.en + (it.use ? '｜' + it.use : '');
+      b.onclick = () => {
+        const ta = $('nsPrompt');
+        ta.value = (ta.value ? ta.value.replace(/\s+$/, '') + ' ' : '') + makeText(it);
+        ta.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        toast('已追加：' + it.name);
+      };
+      el.appendChild(b);
+    }
+  };
+  fillChips($('moveLib'), library.moves, (it) => 'Camera: ' + it.en + '.');
+  fillChips($('negLib'), library.negatives, (it) => 'Avoid: ' + it.en + '.');
+  // FFmpeg 技能库
+  const renderRecipes = (el, items, getCode, getDesc) => {
+    el.innerHTML = '';
+    for (const s of items || []) {
+      const div = document.createElement('div');
+      div.className = 'libitem';
+      const t = document.createElement('div');
+      t.className = 't'; t.textContent = s.name;
+      const p = document.createElement('div');
+      p.className = 'p'; p.textContent = getDesc(s);
+      const code = document.createElement('div');
+      code.className = 'p'; code.style.fontFamily = 'monospace'; code.style.wordBreak = 'break-all'; code.style.whiteSpace = 'pre-wrap'; code.textContent = getCode(s);
+      const cp = document.createElement('button');
+      cp.className = 'btn small ghost'; cp.textContent = '复制';
+      cp.onclick = async () => {
+        try { await navigator.clipboard.writeText(getCode(s)); toast('已复制'); }
+        catch { toast('复制失败，手动选中复制', true); }
+      };
+      div.appendChild(t); div.appendChild(p); div.appendChild(code); div.appendChild(cp);
+      el.appendChild(div);
+    }
+  };
+  renderRecipes($('ffmpegLib'), library.ffmpegSkills, (s) => s.cmd, (s) => s.scene);
+  renderRecipes($('modelLib'), library.modelSkills, (s) => s.code, (s) => s.scene);
+  renderRecipes($('colorLib'), library.colorSkills, (s) => s.vf, (s) => s.scene);
+  renderRecipes($('transLib'), library.transitions, (s) => s.cmd, (s) => s.scene);
+  renderRecipes($('titleLib'), library.titles, (s) => s.example, (s) => '公式：' + s.formula);
+  renderRecipes($('subStyleLib'), library.subtitleStyles, (s) => s.style, (s) => s.scene);
+}
+function currentProject() {
+  return state && state.projects.find((p) => p.id === currentId);
+}
+const STATUS_TEXT = { idle: '未生成', queued: '排队中', generating: '生成中', done: '已完成', failed: '失败' };
+
+function render() {
+  if (!state) return;
+  // 环境指示
+  const ff = $('ffmpegState');
+  if (state.env.ffmpeg.ok) { ff.textContent = 'FFmpeg：就绪'; ff.className = 'pill ok'; }
+  else { ff.textContent = 'FFmpeg：未找到'; ff.className = 'pill bad'; }
+  if (state.upstreamHint) $('upstreamHint').textContent = '⚠ ' + state.upstreamHint;
+  const usEl = $('upstreamStatus');
+  if (usEl) usEl.textContent = state.upstreamStatus ? ('引擎状态：' + state.upstreamStatus.message) : '';
+
+  // 项目列表
+  const pl = $('projectList');
+  pl.innerHTML = '';
+  for (const p of state.projects) {
+    const li = document.createElement('li');
+    if (p.id === currentId) li.className = 'active';
+    const done = p.shots.filter((s) => s.status === 'done').length;
+    li.innerHTML = '';
+    li.append(document.createTextNode(p.title));
+    const sub = document.createElement('span');
+    sub.className = 'sub';
+    sub.textContent = `${p.aspect} · ${p.shots.length} 个镜头 · 已完成 ${done}`;
+    li.appendChild(sub);
+    li.onclick = () => { currentId = p.id; render(); };
+    pl.appendChild(li);
+  }
+  // 导出列表
+  const el = $('exportList');
+  el.innerHTML = '';
+  for (const ex of state.exports) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = '/exports/' + ex.file; a.target = '_blank'; a.textContent = '⬇ ' + (ex.projectTitle || '成片');
+    li.appendChild(a);
+    const sub = document.createElement('span');
+    sub.className = 'sub';
+    sub.textContent = `${new Date(ex.createdAt).toLocaleString()} · ${ex.shotsUsed} 镜头 · ${ex.duration ? ex.duration.toFixed(1) + 's' : ''}`;
+    li.appendChild(sub);
+    if (ex.srtFile) {
+      const sa = document.createElement('a');
+      sa.href = '/exports/' + ex.srtFile; sa.target = '_blank'; sa.textContent = '字幕 SRT';
+      sa.style.marginLeft = '8px'; sa.style.fontSize = '12px';
+      li.appendChild(sa);
+    }
+    if (ex.coverFile) {
+      const ca = document.createElement('a');
+      ca.href = '/exports/' + ex.coverFile; ca.target = '_blank'; ca.textContent = '封面图';
+      ca.style.marginLeft = '8px'; ca.style.fontSize = '12px';
+      li.appendChild(ca);
+    }
+    if (/\.mp4$/i.test(ex.file)) {
+      const tools = document.createElement('div');
+      tools.className = 'row'; tools.style.marginTop = '4px';
+      for (const [tool, label] of [['thumbnail', '截封面'], ['loudnorm', '响度标准化'], ['compress', '压缩版'], ['grade-film', '调色·胶片'], ['grade-teal', '调色·青橙'], ['grade-vivid', '调色·鲜活'], ['grade-threat', '调色·悬疑'], ['grade-kodak', '调色·怀旧']]) {
+        const b = document.createElement('button');
+        b.className = 'btn small ghost'; b.textContent = label;
+        b.onclick = async (ev) => {
+          ev.stopPropagation();
+          b.disabled = true; b.textContent = '处理中…';
+          try {
+            const r = await api('POST', `/api/exports/${ex.id}/tool`, { tool });
+            toast('已生成：' + r.file); refresh();
+          } catch (e) { toast(e.message, true); }
+          b.disabled = false; b.textContent = label;
+        };
+        tools.appendChild(b);
+      }
+      li.appendChild(tools);
+    }
+    el.appendChild(li);
+  }
+
+  const p = currentProject();
+  $('emptyStage').classList.toggle('hidden', !!p);
+  $('projectStage').classList.toggle('hidden', !p);
+  if (!p) return;
+  $('projTitle').textContent = p.title;
+  const epb = $('editPlanBox');
+  if (p.editPlan) { epb.textContent = formatEditPlan(p.editPlan); epb.classList.remove('hidden'); }
+  else { epb.classList.add('hidden'); epb.textContent = ''; }
+  $('projAspect').textContent = p.aspect + (p.aspect === '9:16' ? ' · Shorts' : '');
+  $('bgmName').textContent = p.bgmFile ? '已设置 BGM' : '';
+
+  // 参考图下拉
+  const refSel = $('nsRef');
+  const prevRef = refSel.value;
+  refSel.innerHTML = '<option value="">无参考图</option>';
+  p.shots.forEach((s, i) => {
+    if (s.kind === 'image' && s.status === 'done') {
+      const o = document.createElement('option');
+      o.value = s.id; o.textContent = `参考：镜头 ${i + 1} 的图片`;
+      refSel.appendChild(o);
+    }
+  });
+  refSel.value = prevRef;
+
+  // 镜头列表
+  const list = $('shotList');
+  list.innerHTML = '';
+  p.shots.forEach((s, i) => list.appendChild(shotEl(p, s, i)));
+}
+
+function shotEl(p, s, i) {
+  const div = document.createElement('div');
+  div.className = 'shot';
+  const isImg = s.mediaFile && /\.(webp|png|jpe?g)$/i.test(s.mediaFile);
+  const thumb = document.createElement('div');
+  thumb.className = 'thumb';
+  if (s.mediaFile && !isImg) thumb.innerHTML = `<video src="/media/${s.mediaFile}" controls preload="metadata"></video>`;
+  else if (s.mediaFile) thumb.innerHTML = `<img src="/media/${s.mediaFile}">`;
+  else thumb.innerHTML = '<div class="nophoto">暂无素材<br>生成或上传</div>';
+  div.appendChild(thumb);
+
+  const body = document.createElement('div');
+  body.className = 'body';
+  const head = document.createElement('div');
+  head.className = 'row wrap';
+  head.innerHTML = `<strong>镜头 ${i + 1}</strong>
+    <span class="badge">${s.kind === 'image' ? '图片' : '视频 ' + s.duration + 's'}</span>
+    <span class="badge ${s.status}">${STATUS_TEXT[s.status] || s.status}${s.status === 'generating' && s.progress ? ' ' + s.progress + '%' : ''}</span>`;
+  body.appendChild(head);
+
+  const ta = document.createElement('textarea');
+  ta.rows = 2; ta.value = s.prompt || ''; ta.placeholder = '画面提示词';
+  ta.onchange = async () => { await api('PATCH', `/api/projects/${p.id}/shots/${s.id}`, { prompt: ta.value }); toast('已保存'); };
+  body.appendChild(ta);
+  const cap = document.createElement('input');
+  cap.type = 'text'; cap.value = s.caption || ''; cap.placeholder = '字幕台词（成片烧录）';
+  cap.onchange = async () => { await api('PATCH', `/api/projects/${p.id}/shots/${s.id}`, { caption: cap.value }); toast('已保存'); };
+  body.appendChild(cap);
+  if (s.error) { const e = document.createElement('div'); e.className = 'err'; e.textContent = s.error; body.appendChild(e); }
+
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  const btnGen = document.createElement('button');
+  btnGen.className = 'btn small primary'; btnGen.textContent = s.status === 'done' ? '重新生成' : '生成';
+  btnGen.disabled = s.status === 'generating' || s.status === 'queued';
+  btnGen.onclick = async () => { try { await api('POST', `/api/shots/${s.id}/generate`); toast('已入队'); refresh(); } catch (e) { toast(e.message, true); } };
+  meta.appendChild(btnGen);
+
+  const upLabel = document.createElement('label');
+  upLabel.className = 'btn small ghost file-label'; upLabel.textContent = '上传素材';
+  const upInput = document.createElement('input');
+  upInput.type = 'file'; upInput.hidden = true; upInput.accept = '.mp4,.mov,.webm,.webp,.png,.jpg,.jpeg';
+  upInput.onchange = async () => {
+    const f = upInput.files[0]; if (!f) return;
+    const ext = '.' + f.name.split('.').pop().toLowerCase();
+    try {
+      const res = await fetch(`/api/shots/${s.id}/upload`, { method: 'POST', headers: { 'x-file-ext': ext }, body: f });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || '上传失败');
+      toast('素材已上传'); refresh();
+    } catch (e) { toast(e.message, true); }
+  };
+  upLabel.appendChild(upInput);
+  meta.appendChild(upLabel);
+
+  for (const [label, dir] of [['↑ 上移', -1], ['↓ 下移', 1]]) {
+    const b = document.createElement('button');
+    b.className = 'btn small ghost'; b.textContent = label;
+    b.onclick = async () => { try { await api('POST', `/api/projects/${p.id}/shots/${s.id}/move`, { dir }); refresh(); } catch (e) { toast(e.message, true); } };
+    meta.appendChild(b);
+  }
+  const del = document.createElement('button');
+  del.className = 'btn small danger ghost'; del.textContent = '删除';
+  del.onclick = async () => { if (confirm('删除这个镜头？')) { await api('DELETE', `/api/projects/${p.id}/shots/${s.id}`); refresh(); } };
+  meta.appendChild(del);
+  body.appendChild(meta);
+  div.appendChild(body);
+  return div;
+}
+
+// 事件绑定
+function openSettings() {
+  if (state) $('setBase').value = state.settings.upstreamBaseUrl || '';
+  $('settingsPanel').classList.remove('hidden');
+  $('settingsBackdrop').classList.remove('hidden');
+  refreshUpstreamLog();
+}
+function closeSettings() {
+  $('settingsPanel').classList.add('hidden');
+  $('settingsBackdrop').classList.add('hidden');
+}
+$('btnSettings').onclick = openSettings;
+$('btnCloseSettings').onclick = closeSettings;
+$('settingsBackdrop').onclick = closeSettings;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettings(); });
+async function refreshUpstreamLog() {
+  const el = $('upstreamLog');
+  if (!el) return;
+  try { const r = await api('GET', '/api/upstream-log'); el.textContent = r.text || '（暂无日志）'; el.scrollTop = el.scrollHeight; }
+  catch (e) { el.textContent = '读取日志失败：' + e.message; }
+}
+$('btnRefreshLog').onclick = refreshUpstreamLog;
+(function makeSettingsDraggable() {
+  const modal = $('settingsPanel');
+  const handle = $('settingsDrag');
+  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    dragging = true; sx = e.clientX; sy = e.clientY;
+    const r = modal.getBoundingClientRect(); ox = r.left; oy = r.top;
+    modal.style.left = ox + 'px'; modal.style.top = oy + 'px'; modal.style.transform = 'none';
+    try { handle.setPointerCapture(e.pointerId); } catch {}
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    modal.style.left = (ox + e.clientX - sx) + 'px';
+    modal.style.top = (oy + e.clientY - sy) + 'px';
+  });
+  handle.addEventListener('pointerup', () => { dragging = false; });
+})();
+$('btnSaveSettings').onclick = async () => {
+  try {
+    await api('POST', '/api/settings', { upstreamBaseUrl: $('setBase').value, upstreamApiKey: $('setKey').value });
+    $('setKey').value = '';
+    $('settingsMsg').textContent = '已保存';
+    toast('设置已保存'); refresh();
+  } catch (e) { toast(e.message, true); }
+};
+async function testUpstream() {
+  const r = await api('POST', '/api/settings/test');
+  const el = $('upstreamState');
+  if (r.ok) { el.textContent = '上游：已连通'; el.className = 'pill ok'; }
+  else { el.textContent = '上游：连不上'; el.className = 'pill bad'; }
+  return r;
+}
+$('btnTestUpstream').onclick = async () => {
+  const r = await testUpstream();
+  $('settingsMsg').textContent = r.ok ? '上游可达（HTTP ' + r.status + '）' : ('连不上：' + (r.error || ''));
+};
+$('btnNewProject').onclick = () => $('newProjectForm').classList.toggle('hidden');
+$('npCreate').onclick = async () => {
+  const title = $('npTitle').value.trim() || '未命名短剧';
+  const p = await api('POST', '/api/projects', { title, aspect: $('npAspect').value });
+  currentId = p.id;
+  $('newProjectForm').classList.add('hidden');
+  refresh();
+};
+$('btnAddShot').onclick = async () => {
+  const p = currentProject(); if (!p) return;
+  const prompt = $('nsPrompt').value.trim();
+  if (!prompt) { toast('先写提示词', true); return; }
+  await api('POST', `/api/projects/${p.id}/shots`, {
+    prompt, caption: $('nsCaption').value.trim(),
+    kind: $('nsKind').value, duration: Number($('nsDuration').value),
+    holdSec: Number($('nsHold').value) || 4, refShotId: $('nsRef').value || null,
+  });
+  $('nsPrompt').value = ''; $('nsCaption').value = '';
+  refresh();
+};
+$('btnStoryboard').onclick = async (ev) => {
+  const p = currentProject(); if (!p) return;
+  const idea = $('aiIdea').value.trim();
+  if (!idea) { toast('先写一句话想法', true); return; }
+  ev.target.disabled = true; ev.target.textContent = '编剧＋分镜中…（约 1-2 分钟）';
+  try {
+    const r = await api('POST', `/api/projects/${p.id}/ai-storyboard`, { idea, skillId: $('aiSkill').value || null });
+    const box = $('aiOutline');
+    let txt = '【编剧大纲】\n' + r.outline;
+    if (r.visualBible) txt += '\n\n【美术·视觉圣经】\n' + r.visualBible;
+    if (r.review) txt += '\n\n' + formatReview(r.review);
+    box.textContent = txt;
+    box.classList.remove('hidden');
+    toast('已生成 ' + r.shots.length + ' 个分镜');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+  ev.target.disabled = false; ev.target.textContent = '编剧＋分镜 一键生成';
+};
+function formatReview(rv) {
+  let t = '【审片 Agent】' + (rv.score !== null && rv.score !== undefined ? '评分 ' + rv.score + ' 分。' : '') + (rv.verdict || '');
+  for (const i of rv.issues || []) t += '\n- 镜头' + i.shot + '：' + i.problem + ' → ' + i.fix;
+  if (!rv.issues || !rv.issues.length) t += '\n- 没有发现硬伤';
+  return t;
+}
+$('btnReview').onclick = async (ev) => {
+  const p = currentProject(); if (!p) return;
+  ev.target.disabled = true; ev.target.textContent = '审片中…';
+  try {
+    const r = await api('POST', `/api/projects/${p.id}/ai-review`);
+    const box = $('aiOutline');
+    box.textContent = formatReview(r.review);
+    box.classList.remove('hidden');
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (e) { toast(e.message, true); }
+  ev.target.disabled = false; ev.target.textContent = '🔍 审片检查';
+};
+$('btnPolish').onclick = async (ev) => {
+  const text = $('nsPrompt').value.trim();
+  if (!text) { toast('先在提示词框里写点描述', true); return; }
+  const p = currentProject();
+  ev.target.disabled = true; ev.target.textContent = '润色中…';
+  try {
+    const r = await api('POST', '/api/agents/polish', { text, aspect: p ? p.aspect : '9:16', duration: Number($('nsDuration').value) || 5 });
+    $('nsPrompt').value = r.prompt;
+    toast('已润色成英文公式提示词');
+  } catch (e) { toast(e.message, true); }
+  ev.target.disabled = false; ev.target.textContent = '🪄 润色提示词';
+};
+$('btnGenAll').onclick = async () => {
+  const p = currentProject(); if (!p) return;
+  try { const r = await api('POST', `/api/projects/${p.id}/generate-all`); toast('已入队 ' + r.queued + ' 个镜头'); refresh(); }
+  catch (e) { toast(e.message, true); }
+};
+function formatEditPlan(pl) {
+  let t = '【剪辑方案】' + (pl.summary || '');
+  if (pl.pace) t += '\n节奏：' + pl.pace;
+  t += '\n字幕：字号 ' + pl.subtitle.fontSize + '，距底 ' + pl.subtitle.marginV + '｜BGM 音量：' + pl.bgmVolume + '｜封面：第 ' + pl.coverShot + ' 镜';
+  if (pl.title) t += '\n建议标题：' + pl.title;
+  if (pl.endCard) t += '\n结尾引导：' + pl.endCard;
+  for (const n of pl.notes || []) t += '\n- 镜头' + n.shot + '：' + n.note;
+  t += '\n（点「一键成片」即按此方案的字幕/BGM/封面出片）';
+  return t;
+}
+$('btnEditPlan').onclick = async (ev) => {
+  const p = currentProject(); if (!p) return;
+  ev.target.disabled = true; ev.target.textContent = '剪辑师思考中…';
+  try {
+    const r = await api('POST', `/api/projects/${p.id}/ai-edit-plan`);
+    const box = $('editPlanBox');
+    box.textContent = formatEditPlan(r.editPlan);
+    box.classList.remove('hidden');
+    toast('剪辑方案已生成，成片会按它执行');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+  ev.target.disabled = false; ev.target.textContent = '✂️ 剪辑方案';
+};
+$('btnExport').onclick = async (ev) => {
+  const p = currentProject(); if (!p) return;
+  ev.target.disabled = true; ev.target.textContent = '剪辑中…（可能几分钟）';
+  try { const r = await api('POST', `/api/projects/${p.id}/export`); toast('成片完成：' + r.file); refresh(); }
+  catch (e) { toast('成片失败：' + e.message, true); }
+  ev.target.disabled = false; ev.target.textContent = '🎞 一键成片';
+};
+$('btnDelProject').onclick = async () => {
+  const p = currentProject(); if (!p) return;
+  if (confirm('删除项目「' + p.title + '」？（已生成素材文件保留在 data/media）')) {
+    await api('DELETE', `/api/projects/${p.id}`);
+    currentId = null; refresh();
+  }
+};
+$('bgmInput').onchange = async () => {
+  const p = currentProject(); const f = $('bgmInput').files[0];
+  if (!p || !f) return;
+  const ext = '.' + f.name.split('.').pop().toLowerCase();
+  const res = await fetch(`/api/projects/${p.id}/bgm`, { method: 'POST', headers: { 'x-file-ext': ext }, body: f });
+  const j = await res.json();
+  if (!res.ok) { toast(j.error || 'BGM 上传失败', true); return; }
+  toast('BGM 已设置'); refresh();
+};
+
+refresh().then(() => testUpstream()).catch((e) => toast('加载失败：' + e.message, true));
+setInterval(() => { refresh().catch(() => {}); }, 4000);
