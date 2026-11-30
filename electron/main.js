@@ -61,6 +61,25 @@ function setStatus(msg) {
   }
 }
 function logLine(file, text) { try { fs.appendFileSync(file, text + '\n'); } catch {} }
+function stampNow() { const d = new Date(); const q = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + q(d.getMonth() + 1) + '-' + q(d.getDate()) + ' ' + q(d.getHours()) + ':' + q(d.getMinutes()) + ':' + q(d.getSeconds()); }
+function logChunk(file, chunk) { for (const ln of String(chunk).split(/\r?\n/)) { const t = ln.trim(); if (t) logLine(file, '[' + stampNow() + '] ' + t); } }
+function logsDir() { const dir = path.join(dataDir(), 'logs'); try { fs.mkdirSync(dir, { recursive: true }); } catch {} return dir; }
+function setupLogFile() { return path.join(logsDir(), 'upstream-setup.log'); }
+function upstreamLogFile() { return path.join(logsDir(), 'upstream.log'); }
+function platformLogFile() { return path.join(logsDir(), 'platform.log'); }
+function migrateLogs() {
+  try {
+    for (const name of ['upstream-setup.log', 'upstream.log']) {
+      const oldF = path.join(app.getPath('userData'), name);
+      const newF = path.join(logsDir(), name);
+      if (fs.existsSync(oldF)) {
+        if (fs.existsSync(newF)) fs.appendFileSync(newF, fs.readFileSync(oldF));
+        else fs.renameSync(oldF, newF);
+        try { fs.unlinkSync(oldF); } catch {}
+      }
+    }
+  } catch {}
+}
 
 function upstreamStatusFile() { return path.join(app.getPath('userData'), 'upstream-status.json'); }
 function setUpstreamStatus(stage, message) {
@@ -143,8 +162,8 @@ function ensureUpstreamFiles() {
 function runAndLog(cmd, args, opts, logFile) {
   return new Promise((resolve) => {
     const p = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-    p.stdout.on('data', (d) => logLine(logFile, String(d).trim()));
-    p.stderr.on('data', (d) => logLine(logFile, String(d).trim()));
+    p.stdout.on('data', (d) => logChunk(logFile, d));
+    p.stderr.on('data', (d) => logChunk(logFile, d));
     p.on('error', () => resolve(-1));
     p.on('exit', (code) => resolve(code));
   });
@@ -206,7 +225,7 @@ function restartUpstream() {
 
 async function startUpstreamInBackground(py, key) {
   const runtime = upstreamRuntimeDir();
-  const logFile = path.join(app.getPath('userData'), 'upstream-setup.log');
+  const logFile = setupLogFile();
   const childEnv = { ...process.env, ...detectProxyEnv(), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
   const venvDir = path.join(runtime, '.venv');
   const venvPy = process.platform === 'win32'
@@ -240,13 +259,14 @@ async function startUpstreamInBackground(py, key) {
   const chromiumPath = detectChromiumPath();
   if (chromiumPath) logLine(logFile, 'chromium for engine: ' + chromiumPath);
   else if (process.platform === 'win32') logLine(logFile, 'chromium NOT found in standard locations');
-  const outLog = fs.openSync(path.join(app.getPath('userData'), 'upstream.log'), 'a');
   upstreamProc = spawn(venvPy, ['-m', 'uvicorn', 'app:app', '--host', '127.0.0.1', '--port', String(UPSTREAM_PORT)], {
     cwd: runtime,
     env: { ...childEnv, MUSE2API_KEY: key, MUSE2API_HOST: '127.0.0.1', MUSE2API_PORT: String(UPSTREAM_PORT), MUSE2API_LOGIN_WAIT: '120', ...(chromiumPath ? { MUSE2API_CHROMIUM: chromiumPath } : {}) },
-    stdio: ['ignore', outLog, outLog],
+    stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  upstreamProc.stdout.on('data', (d) => logChunk(upstreamLogFile(), d));
+  upstreamProc.stderr.on('data', (d) => logChunk(upstreamLogFile(), d));
   for (let i = 1; i <= 6; i++) setTimeout(() => backfillAccountProxies(), i * 5000);
   setTimeout(() => dedupePoolAccounts(), 20000);
   setTimeout(() => dedupePoolAccounts(), 90000);
@@ -286,10 +306,13 @@ function startServer() {
       MVS_EXE_PATH: process.execPath,
       MVS_VENV_PY: process.platform === 'win32' ? path.join(upstreamRuntimeDir(), '.venv', 'Scripts', 'python.exe') : path.join(upstreamRuntimeDir(), '.venv', 'bin', 'python'),
       MVS_MCP_PATH: app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked', 'mcp', 'server.js') : path.join(__dirname, '..', 'mcp', 'server.js'),
-      MVS_UPSTREAM_LOG_FILES: [path.join(app.getPath('userData'), 'upstream-setup.log'), path.join(app.getPath('userData'), 'upstream.log')].join(path.delimiter),
+      MVS_UPSTREAM_LOG_FILES: [setupLogFile(), upstreamLogFile(), platformLogFile()].join(path.delimiter),
+      MVS_LOGS_DIR: logsDir(),
     },
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  serverProc.stdout.on('data', (d) => logChunk(platformLogFile(), d));
+  serverProc.stderr.on('data', (d) => logChunk(platformLogFile(), d));
   serverProc.on('exit', (code) => {
     if (code && code !== 0 && !app.isQuitting) {
       dialog.showErrorBox('Muse Video Studio', '本地服务异常退出（code ' + code + '），请重启应用。');
@@ -341,6 +364,7 @@ async function createWindow() {
     if (!py) { upstreamMsg = '未检测到 Python 3.11+，内置上游引擎未启动。请安装 Python 后重启应用。'; setUpstreamStatus('failed', '未检测到 Python 3.11+，引擎无法启动。装好 Python 后重启应用即可，不用单独启动任何东西。'); }
     else upstreamMsg = '内置上游引擎正在后台启动（首次需建 Python 环境+装依赖，约 1-3 分钟），就绪后右上角「上游」会变绿。';
   }
+  migrateLogs();
   seedPlatformSettings(key);
   setStatus('正在启动创作台…');
   startServer();
@@ -368,6 +392,13 @@ function openAdminWindow() {
   });
   adminWindow.setMenu(null);
   adminWindow.on('closed', () => { adminWindow = null; });
+  // 注入泰国皇家风换肤 CSS，让引擎控制台与主界面同款（控制台样式走 CSS 变量，重定义即可）
+  adminWindow.webContents.on('did-finish-load', () => {
+    try {
+      const css = fs.readFileSync(path.join(__dirname, 'admin-theme.css'), 'utf8');
+      adminWindow.webContents.insertCSS(css).catch(() => {});
+    } catch {}
+  });
   adminWindow.loadURL('http://127.0.0.1:' + UPSTREAM_PORT + '/admin');
 }
 

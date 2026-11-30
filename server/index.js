@@ -143,8 +143,18 @@ async function handleApi(req, res, parts) {
   }
   if (a === 'upstream-log' && req.method === 'GET') {
     const files = (process.env.MVS_UPSTREAM_LOG_FILES || '').split(path.delimiter).filter(Boolean);
-    const text = files.map((f) => '===== ' + path.basename(f) + ' =====\n' + tailLines(f, 80)).join('\n');
-    return send(res, 200, { text: text || '（无日志文件）' });
+    const raw = files.map((f) => '===== ' + path.basename(f) + ' =====\n' + tailLines(f, 80)).join('\n');
+    const text = raw ? raw.split('\n').map((ln, i) => String(i + 1).padStart(3, ' ') + ' │ ' + ln).join('\n') : '';
+    return send(res, 200, { text: text || '（无日志文件）', dir: process.env.MVS_LOGS_DIR || '' });
+  }
+  if (a === 'logs' && b === 'open' && req.method === 'POST') {
+    const dir = process.env.MVS_LOGS_DIR || '';
+    if (!dir) return send(res, 400, { error: '日志目录未知（未在桌面应用中运行）' });
+    try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+    const cmd = process.platform === 'win32' ? 'explorer' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+    try { require('child_process').spawn(cmd, [dir], { detached: true, stdio: 'ignore' }).unref(); }
+    catch (e) { return send(res, 500, { error: '打开失败：' + String(e.message || e) }); }
+    return send(res, 200, { ok: true, dir });
   }
   if (a === 'mcp' && b === 'install' && req.method === 'POST') {
     const body = await readJson(req);

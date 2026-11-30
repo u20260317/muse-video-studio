@@ -1,0 +1,58 @@
+/* Muse Video Studio 注入：把 muse2api 账号池控制台换成泰国皇家风（深紫 + 鎏金 + 酒红）
+   控制台自身样式几乎全走 CSS 变量，这里重定义变量 + 少量硬编码色覆盖即可整体换肤。 */
+:root {
+  --bg: #160a2a;
+  --bg2: #1a0b31;
+  --panel: #22103f;
+  --panel2: #1d0d38;
+  --line: rgba(212, 175, 55, .28);
+  --line2: rgba(212, 175, 55, .52);
+  --text: #f6ead2;
+  --muted: #c9b896;
+  --accent: #d4af37;
+  --accent2: #a87f22;
+  --ok: #34d399;
+  --bad: #f87171;
+  --warn: #fbbf24;
+  --purple: #b79ced;
+  --radius: 10px;
+}
+body {
+  background:
+    radial-gradient(1200px 600px at 15% -10%, rgba(212, 175, 55, .12) 0%, transparent 55%) no-repeat,
+    linear-gradient(165deg, #160a2a 0%, #241145 48%, #180b30 100%) !important;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif !important;
+}
+::selection { background: rgba(212, 175, 55, .35); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, .35); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+header {
+  background: rgba(26, 11, 49, .86) !important;
+  border-bottom: 1px solid rgba(212, 175, 55, .45) !important;
+}
+.logo { color: #fdf3d8; }
+.logo .dot {
+  background: linear-gradient(135deg, #f3d27a, #d4af37) !important;
+  box-shadow: 0 0 14px rgba(212, 175, 55, .8) !important;
+}
+a { color: #f3d27a; }
+
+/* 硬编码的蓝色悬停 → 金色 */
+button:hover { background: #8a6414; }
+.btnlike:hover { background: linear-gradient(180deg, #f3d27a, #d4af37); color: #241145; }
+tbody tr:hover { background: rgba(212, 175, 55, .06); }
+
+/* 媒体缩略图/结果区底色 */
+.tile .thumb { background: #0d0519; }
+.result img, .result video { background: #0d0519; }
+
+/* 横幅里的代码色 */
+.banner code { color: #f0c987; }
+
+/* 弹窗描金 */
+dialog.proxy-dialog, dialog.media-dialog {
+  border: 1px solid rgba(212, 175, 55, .55) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .65), 0 0 34px rgba(212, 175, 55, .18) !important;
+}

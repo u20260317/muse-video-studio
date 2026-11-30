@@ -304,6 +304,11 @@
               <h4 style="margin:0">引擎日志（启动进度/报错都在这）</h4>
               <button id="btnRefreshLog" class="btn small">刷新日志</button>
             </div>
+            <div class="row" style="margin-top:8px;gap:14px;flex-wrap:wrap">
+              <label style="margin:0"><input type="checkbox" id="chkLogFilter" checked> 过滤访问日志（隐藏轮询噪声）</label>
+              <button id="btnOpenLogDir" class="btn small ghost">📂 打开日志目录</button>
+              <span class="hint" id="logDirPath"></span>
+            </div>
             <pre id="upstreamLog" class="outline" style="max-height:420px;margin-top:10px">（打开设置时自动加载）</pre>
           </div>
         </div>

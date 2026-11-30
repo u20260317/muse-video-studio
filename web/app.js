@@ -487,13 +487,35 @@ function openSettings() {
   showView('settings');
 }
 function closeSettings() { showView('studio'); }
+let lastLogText = '';
+function renderLog() {
+  const el = $('upstreamLog');
+  if (!el) return;
+  let t = lastLogText || '';
+  const f = $('chkLogFilter');
+  if (f && f.checked) t = t.split('\n').filter((ln) => !/"(GET|POST|PUT|PATCH|DELETE) [^"]*HTTP\/1\.1"/.test(ln)).join('\n');
+  el.textContent = t || '（暂无日志）';
+  el.scrollTop = el.scrollHeight;
+}
 async function refreshUpstreamLog() {
   const el = $('upstreamLog');
   if (!el) return;
-  try { const r = await api('GET', '/api/upstream-log'); el.textContent = r.text || '（暂无日志）'; el.scrollTop = el.scrollHeight; }
-  catch (e) { el.textContent = '读取日志失败：' + e.message; }
+  try {
+    const r = await api('GET', '/api/upstream-log');
+    lastLogText = r.text || '';
+    const dp = $('logDirPath');
+    if (dp && r.dir) dp.textContent = '日志目录：' + r.dir;
+    renderLog();
+  } catch (e) { el.textContent = '读取日志失败：' + e.message; }
 }
 $('btnRefreshLog').onclick = refreshUpstreamLog;
+const chkLogFilter = $('chkLogFilter');
+if (chkLogFilter) chkLogFilter.onchange = renderLog;
+const btnOpenLogDir = $('btnOpenLogDir');
+if (btnOpenLogDir) btnOpenLogDir.onclick = async () => {
+  try { await api('POST', '/api/logs/open', {}); toast('已打开日志目录'); }
+  catch (e) { toast('打开失败：' + e.message, true); }
+};
 
 // 账号池（经平台转发引擎 /admin/accounts）
 let poolCache = [];
