@@ -46,6 +46,7 @@ function load() {
     db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
     if (!db.projects) db = defaultDb();
     if (!db.batches) db.batches = [];
+    if (!db.exports) db.exports = [];
     if (!db.libraryCustom) db.libraryCustom = [];
     if (!db.libraryHidden) db.libraryHidden = [];
     if (!db.publishes) db.publishes = [];

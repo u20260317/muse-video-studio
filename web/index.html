@@ -264,6 +264,12 @@
               <label class="btn small ghost file-label">⬆ 导入工作流<input id="workflowInput" type="file" accept=".json,application/json" hidden></label>
             </div>
             <p class="hint">工作流文件包含全部 Agent 提示词、你的自定义素材库与配音音色——可以分享、出售、移植到其它工具里迭代；导入别人的工作流即一键换上整套配方。决策引擎的门禁分数、回炉与重试、经验库调用是内置策略（每次决策都记在项目的决策日志里，可逐条复盘）。</p>
+            <label>Web 界面（本软件的界面本身就是网页，软件运行时可用浏览器打开同一个界面）</label>
+            <div class="row">
+              <code id="webUrlText" class="hint" style="font-size:13px"></code>
+              <button id="btnCopyWebUrl" class="btn small" type="button">📋 一键复制地址</button>
+            </div>
+            <p class="hint">把这个地址粘到任意浏览器（推荐 Chromium）就能用全功能界面，和桌面窗口里完全一样；手机/平板连同一个局域网时，把地址里的 127.0.0.1 换成这台电脑的局域网 IP 也能打开（需在同一 WiFi 下）。</p>
             <p id="upstreamHint" class="hint" style="color:#b57e1e"></p>
             <p id="upstreamStatus" class="hint" style="color:#2d664d"></p>
             <div class="row">

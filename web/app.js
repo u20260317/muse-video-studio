@@ -983,6 +983,21 @@ if (btnMcpClaude) btnMcpClaude.onclick = () => mcpInstall('claude', 'Claude Desk
 const btnMcpCursor = $('btnMcpCursor');
 if (btnMcpCursor) btnMcpCursor.onclick = () => mcpInstall('cursor', 'Cursor');
 
+const webUrlEl = $('webUrlText');
+if (webUrlEl) webUrlEl.textContent = location.origin;
+const btnCopyWebUrl = $('btnCopyWebUrl');
+if (btnCopyWebUrl) btnCopyWebUrl.onclick = async () => {
+  const text = location.origin;
+  try { await navigator.clipboard.writeText(text); return toast('✅ Web 界面地址已复制：' + text); } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove();
+    toast(ok ? '✅ Web 界面地址已复制：' + text : '复制失败，请手动复制', !ok);
+  } catch { toast('复制失败，请手动复制', true); }
+};
+
 const btnCopyMcp = $('btnCopyMcp');
 if (btnCopyMcp) btnCopyMcp.onclick = async () => {
   const el = $('mcpConfig');
