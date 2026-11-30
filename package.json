@@ -4,7 +4,8 @@
     "asarUnpack": [
       "server/**",
       "web/**",
-      "library/**"
+      "library/**",
+      "mcp/**"
     ],
     "files": [
       "electron/**",
@@ -12,7 +13,8 @@
       "web/**",
       "library/**",
       "config.example.json",
-      "package.json"
+      "package.json",
+      "mcp/**"
     ],
     "linux": {
       "extraResources": [
@@ -101,5 +103,5 @@
     "dist:win": "electron-builder --win",
     "server": "node server/index.js"
   },
-  "version": "0.10.0"
+  "version": "0.11.0"
 }

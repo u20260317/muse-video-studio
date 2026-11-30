@@ -31,6 +31,12 @@ async function refresh() {
   render();
   renderBatches();
   if (currentView === 'publish') renderPublishes();
+  const mcpEl = $('mcpConfig');
+  if (mcpEl && state.appInfo && state.appInfo.mcpPath) {
+    const cfg = { mcpServers: { 'muse-video-studio': { command: state.appInfo.exePath, args: [state.appInfo.mcpPath], env: { ELECTRON_RUN_AS_NODE: '1' } } } };
+    const txt = JSON.stringify(cfg, null, 2);
+    if (mcpEl.textContent !== txt) mcpEl.textContent = txt;
+  }
 }
 function renderLibrary() {
   if (!library) return;
@@ -568,6 +574,11 @@ async function loadPoolAccounts() {
 }
 // ---------------- 发布分发 ----------------
 const PUB_STATUS = { pending: '待发布', uploading: '发布中', done: '已发布', '需登录': '需登录', '待手动': '待手动确认', failed: '失败' };
+const PF_COLORS = { douyin: '#161823', kuaishou: '#FF4906', bilibili: '#00A1D6', xiaohongshu: '#FF2442', shipinhao: '#07C160', youtube: '#FF0000', tiktok: '#111111', baijiahao: '#2932E1', toutiao: '#F04142', fanqie: '#FF5E3A', weibo: '#E6162D', instagram: '#E1306C' };
+const PF_SHORT = { douyin: '抖', kuaishou: '快', bilibili: 'B', xiaohongshu: '红', shipinhao: '视', youtube: 'YT', tiktok: 'Tk', baijiahao: '百', toutiao: '头', fanqie: '番', weibo: '微', instagram: 'IG' };
+function accountsOf(pfId) {
+  return [{ id: 'default', label: '默认账号' }, ...((state.publishAccounts || []).filter((x) => x.platform === pfId))];
+}
 function renderPublishes() {
   if (!state) return;
   const sel = $('pubExport');
@@ -581,17 +592,87 @@ function renderPublishes() {
     }
     if (cur) sel.value = cur;
   }
-  const pfBox = $('pubPlatforms');
-  if (pfBox && !pfBox.children.length) {
+  // 账号墙：每平台一张卡，账号可增删，各自独立窗口登录
+  const wall = $('pubAccounts');
+  if (wall) {
+    wall.innerHTML = '';
     for (const pf of state.publishPlatforms || []) {
-      const lab = document.createElement('label');
-      lab.className = 'chk';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.value = pf.id; cb.checked = ['douyin', 'kuaishou', 'bilibili'].includes(pf.id);
-      lab.appendChild(cb);
-      lab.appendChild(document.createTextNode(' ' + pf.name + '（' + pf.region + '）'));
-      lab.title = pf.hint || '';
-      pfBox.appendChild(lab);
+      const card = document.createElement('div');
+      card.className = 'pf-card';
+      const head = document.createElement('div');
+      head.className = 'pf-head';
+      const ava = document.createElement('div');
+      ava.className = 'pf-ava'; ava.style.background = PF_COLORS[pf.id] || '#8a6d1f'; ava.textContent = PF_SHORT[pf.id] || pf.name.slice(0, 1);
+      const nm = document.createElement('span');
+      nm.innerHTML = '';
+      const nmB = document.createElement('span'); nmB.className = 'pf-name'; nmB.textContent = pf.name;
+      const rg = document.createElement('span'); rg.className = 'pf-region'; rg.textContent = pf.region;
+      nm.appendChild(nmB); nm.appendChild(rg);
+      head.appendChild(ava); head.appendChild(nm);
+      card.appendChild(head);
+      const row = document.createElement('div');
+      row.className = 'row wrap';
+      for (const acc of accountsOf(pf.id)) {
+        const chip = document.createElement('span');
+        chip.className = 'acc-chip';
+        chip.appendChild(document.createTextNode(acc.label));
+        const ob = document.createElement('button');
+        ob.className = 'btn small ghost'; ob.textContent = '打开';
+        ob.title = '打开这个账号的独立窗口（登录/查看）';
+        ob.onclick = async () => { try { await api('POST', '/api/publish/open-window', { platform: pf.id, account: acc.id }); toast('已发送打开请求，' + pf.name + '窗口马上弹出'); } catch (e) { toast(e.message, true); } };
+        chip.appendChild(ob);
+        if (acc.id !== 'default') {
+          const db2 = document.createElement('button');
+          db2.className = 'btn small danger ghost'; db2.textContent = '删';
+          db2.onclick = async () => { if (!confirm('删除账号「' + acc.label + '」？它的登录窗口数据会保留在磁盘上，但不再出现在列表里。')) return; try { await api('DELETE', '/api/publish/accounts/' + acc.id); refresh(); } catch (e) { toast(e.message, true); } };
+          chip.appendChild(db2);
+        }
+        row.appendChild(chip);
+      }
+      const add = document.createElement('button');
+      add.className = 'btn small'; add.textContent = '＋ 添加账号';
+      add.onclick = async () => {
+        const label = prompt('给这个' + pf.name + '账号起个备注名（比如：主号 / 矩阵2号 / 客户A）', '');
+        if (label === null || !label.trim()) return;
+        try {
+          await api('POST', '/api/publish/accounts', { platform: pf.id, label: label.trim() });
+          toast('账号已添加，点它的「打开」按钮登录');
+          refresh();
+        } catch (e) { toast(e.message, true); }
+      };
+      row.appendChild(add);
+      card.appendChild(row);
+      const hint = document.createElement('div');
+      hint.className = 'hint'; hint.textContent = pf.hint || '';
+      card.appendChild(hint);
+      wall.appendChild(card);
+    }
+  }
+  // 目标选择（结构不变时不重建，保住勾选）
+  const tg = $('pubTargets');
+  if (tg) {
+    const sig = (state.publishPlatforms || []).map((pf) => pf.id + ':' + accountsOf(pf.id).map((x) => x.id).join('.')).join('|');
+    if (tg.dataset.sig !== sig) {
+      tg.dataset.sig = sig;
+      tg.innerHTML = '';
+      for (const pf of state.publishPlatforms || []) {
+        const g = document.createElement('div');
+        g.className = 'tgt-group';
+        const nm = document.createElement('span');
+        nm.className = 'tgt-pf'; nm.textContent = pf.name;
+        g.appendChild(nm);
+        for (const acc of accountsOf(pf.id)) {
+          const lab = document.createElement('label');
+          lab.className = 'chk';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox'; cb.value = pf.id + ':' + acc.id;
+          cb.checked = acc.id === 'default' && ['douyin', 'kuaishou', 'bilibili'].includes(pf.id);
+          lab.appendChild(cb);
+          lab.appendChild(document.createTextNode(' ' + acc.label));
+          g.appendChild(lab);
+        }
+        tg.appendChild(g);
+      }
     }
   }
   const tasks = state.publishes || [];
@@ -605,27 +686,35 @@ function renderPublishes() {
   box.innerHTML = '';
   if (!tasks.length) { box.innerHTML = '<p class="hint">还没有发布任务。从成片库选一条成片，在上面建任务，或在成片卡上点「📤 发布」。</p>'; return; }
   for (const t of tasks) {
+    const entries = Object.entries(t.platforms || {});
+    const doneN = entries.filter(([, st]) => st.status === 'done').length;
     const card = document.createElement('div');
     card.className = 'card'; card.style.marginBottom = '12px';
     const head = document.createElement('div');
     head.className = 'row between';
     const tt = document.createElement('b');
-    tt.textContent = (t.title || t.file) + ' · ' + new Date(t.createdAt).toLocaleString();
+    tt.textContent = (t.title || t.file) + ' · ' + new Date(t.createdAt).toLocaleString() + (t.scheduledAt ? ' · 定时：' + new Date(t.scheduledAt).toLocaleString() : '');
     head.appendChild(tt);
     const del = document.createElement('button');
     del.className = 'btn small danger ghost'; del.textContent = '删除任务';
     del.onclick = async () => { try { await api('DELETE', '/api/publish/' + t.id); refresh(); } catch (e) { toast(e.message, true); } };
     head.appendChild(del);
     card.appendChild(head);
+    const bar = document.createElement('div');
+    bar.className = 'pub-progress';
+    const fill = document.createElement('div');
+    fill.style.width = (entries.length ? Math.round(doneN / entries.length * 100) : 0) + '%';
+    bar.appendChild(fill);
+    card.appendChild(bar);
     const fn = document.createElement('div');
-    fn.className = 'hint'; fn.textContent = '文件：' + t.file + (t.desc ? ' · 简介：' + t.desc.slice(0, 60) : '') + (t.tags ? ' · 标签：' + t.tags : '');
+    fn.className = 'hint'; fn.textContent = '进度 ' + doneN + '/' + entries.length + ' · 文件：' + t.file + (t.desc ? ' · 简介：' + t.desc.slice(0, 60) : '') + (t.tags ? ' · 标签：' + t.tags : '');
     card.appendChild(fn);
-    for (const [pfId, st] of Object.entries(t.platforms || {})) {
-      const meta = (state.publishPlatforms || []).find((x) => x.id === pfId);
+    for (const [key, st] of entries) {
+      const meta = (state.publishPlatforms || []).find((x) => x.id === (st.platform || key.split(':')[0]));
       const row = document.createElement('div');
       row.className = 'proxy-row';
       const nm = document.createElement('span');
-      nm.style.fontWeight = '600'; nm.textContent = (meta ? meta.name : pfId);
+      nm.style.fontWeight = '600'; nm.textContent = (meta ? meta.name : key) + ' · ' + (st.label || '默认账号');
       const chip = document.createElement('span');
       chip.className = 'badge' + (st.status === 'done' ? ' done' : st.status === 'failed' || st.status === '需登录' ? ' failed' : '');
       chip.style.whiteSpace = 'normal';
@@ -634,13 +723,13 @@ function renderPublishes() {
       if (st.status !== 'done' && st.status !== 'uploading' && st.status !== 'pending') {
         const rb = document.createElement('button');
         rb.className = 'btn small'; rb.textContent = '重试';
-        rb.onclick = async () => { try { await api('POST', '/api/publish/' + t.id + '/platform/' + pfId, { action: 'retry' }); toast('已重新排队，执行器会再次打开窗口'); refresh(); } catch (e) { toast(e.message, true); } };
+        rb.onclick = async () => { try { await api('POST', '/api/publish/' + t.id + '/platform/' + encodeURIComponent(key), { action: 'retry' }); toast('已重新排队，执行器会再次打开窗口'); refresh(); } catch (e) { toast(e.message, true); } };
         row.appendChild(rb);
       }
       if (st.status === '待手动') {
         const mb = document.createElement('button');
         mb.className = 'btn small'; mb.textContent = '我已手动发完';
-        mb.onclick = async () => { try { await api('POST', '/api/publish/' + t.id + '/platform/' + pfId, { status: 'done', note: '用户手动完成' }); refresh(); } catch (e) { toast(e.message, true); } };
+        mb.onclick = async () => { try { await api('POST', '/api/publish/' + t.id + '/platform/' + encodeURIComponent(key), { status: 'done', note: '用户手动完成' }); refresh(); } catch (e) { toast(e.message, true); } };
         row.appendChild(mb);
       }
       card.appendChild(row);
@@ -648,16 +737,57 @@ function renderPublishes() {
     box.appendChild(card);
   }
 }
+let pubCopies = null; // {platformId: {title, desc, tags}}，建任务时带上
+$('btnAiCopy').onclick = async () => {
+  const exportId = $('pubExport').value;
+  if (!exportId) return toast('先选一条成片', true);
+  const pfs = [...new Set([...document.querySelectorAll('#pubTargets input:checked')].map((x) => x.value.split(':')[0]))];
+  if (!pfs.length) return toast('先勾选要发布的平台', true);
+  const btn = $('btnAiCopy');
+  btn.disabled = true; btn.textContent = '✨ Muse 正在写文案…（约半分钟）';
+  try {
+    const r = await api('POST', '/api/publish/ai-copy', { exportId, platforms: pfs });
+    const copies = r.copies || {};
+    pubCopies = copies.platforms || {};
+    if (copies.common) {
+      if (copies.common.title) $('pubTitle').value = copies.common.title;
+      if (copies.common.desc) $('pubDesc').value = copies.common.desc;
+      if (copies.common.tags && copies.common.tags.length) $('pubTags').value = copies.common.tags.join(',');
+    }
+    const box = $('pubCopyPreview');
+    box.innerHTML = '';
+    for (const pfId of pfs) {
+      const c = pubCopies[pfId];
+      if (!c) continue;
+      const meta = (state.publishPlatforms || []).find((x) => x.id === pfId);
+      const div = document.createElement('div');
+      div.className = 'hint';
+      div.style.cssText = 'background:rgba(212,146,42,.08);border:1px solid rgba(212,146,42,.25);border-radius:12px;padding:7px 10px;margin-bottom:6px;white-space:normal';
+      div.textContent = '【' + (meta ? meta.name : pfId) + '】' + c.title + ' ｜ ' + c.desc.slice(0, 90) + ' ｜ ' + c.tags.map((t) => '#' + t).join(' ');
+      box.appendChild(div);
+    }
+    toast('文案已生成：表单里是通用版，各平台定制版会在建任务时自动带上');
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = '✨ Muse 一键生成发布文案';
+};
 $('btnCreatePublish').onclick = async () => {
   const exportId = $('pubExport').value;
   if (!exportId) return toast('先选一条成片', true);
-  const platforms = [...document.querySelectorAll('#pubPlatforms input:checked')].map((x) => x.value);
-  if (!platforms.length) return toast('至少勾一个平台', true);
+  const targets = [...document.querySelectorAll('#pubTargets input:checked')].map((x) => { const [platform, account] = x.value.split(':'); return { platform, account }; });
+  if (!targets.length) return toast('至少勾一个平台账号', true);
+  const when = $('pubWhen').value ? new Date($('pubWhen').value).getTime() : 0;
   try {
-    await api('POST', '/api/publish', { exportId, title: $('pubTitle').value, desc: $('pubDesc').value, tags: $('pubTags').value, platforms });
-    toast('发布任务已创建，执行器开始逐个平台发布');
+    await api('POST', '/api/publish', { exportId, title: $('pubTitle').value, desc: $('pubDesc').value, tags: $('pubTags').value, targets, copies: pubCopies || {}, scheduledAt: when > Date.now() ? when : 0 });
+    toast(when > Date.now() ? '定时发布任务已创建，到点自动执行' : '发布任务已创建，执行器开始逐个账号发布');
     refresh();
   } catch (e) { toast(e.message, true); }
+};
+
+const btnCopyMcp = $('btnCopyMcp');
+if (btnCopyMcp) btnCopyMcp.onclick = async () => {
+  const el = $('mcpConfig');
+  if (!el || !el.textContent) return toast('配置还没生成，等状态刷新后再试', true);
+  try { await navigator.clipboard.writeText(el.textContent); toast('MCP 配置已复制'); } catch { toast('复制失败，请手动选中复制', true); }
 };
 
 // 设置页子分页

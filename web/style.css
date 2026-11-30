@@ -335,3 +335,18 @@ details.libsec > .libsec-body { padding: 4px 12px 12px; }
 .dec-time { color: #b08b4f; margin-right: 8px; font-size: 11.5px; }
 .opt-line { font-size: 12px; color: #8a6d1f; background: rgba(212,146,42,.10); border-radius: 8px; padding: 4px 8px; margin: 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .btn.gold { background: linear-gradient(135deg, #e9b558, #d4922a); color: #fff; border: none; font-weight: 700; }
+
+/* v0.11 发布分发 2.0：账号墙 + 目标选择 + 任务卡 */
+.pf-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.pf-card { background: var(--hatch-widget-surface, #fffdf8); border: 1px solid rgba(74,40,16,.14); border-radius: 18px; padding: 12px 14px; box-shadow: 0 4px 14px rgba(74,40,16,.06); }
+.pf-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.pf-ava { width: 36px; height: 36px; border-radius: 12px; color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 16px; flex: none; }
+.pf-name { font-weight: 700; color: #4a2810; }
+.pf-region { font-size: 11px; color: #a07c3f; border: 1px solid rgba(212,146,42,.5); border-radius: 999px; padding: 1px 7px; margin-left: 6px; }
+.acc-chip { display: flex; align-items: center; gap: 6px; background: rgba(212,146,42,.08); border: 1px solid rgba(212,146,42,.25); border-radius: 999px; padding: 3px 6px 3px 12px; margin: 4px 4px 0 0; font-size: 12.5px; }
+.acc-chip .btn { border-radius: 999px; }
+.tgt-group { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 5px 0; border-bottom: 1px dashed rgba(74,40,16,.12); }
+.tgt-group:last-child { border-bottom: none; }
+.tgt-pf { font-weight: 700; color: #4a2810; min-width: 76px; font-size: 13px; }
+.pub-progress { height: 8px; border-radius: 999px; background: rgba(74,40,16,.10); overflow: hidden; margin: 8px 0 4px; }
+.pub-progress > div { height: 100%; background: linear-gradient(90deg, #e9b558, #d4922a); border-radius: 999px; }

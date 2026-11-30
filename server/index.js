@@ -119,7 +119,7 @@ async function handleApi(req, res, parts) {
     const { upstreamApiKey, ...safeSettings } = db.settings;
     return send(res, 200, {
       settings: { ...safeSettings, upstreamApiKeySet: !!upstreamApiKey },
-      projects: db.projects, exports: db.exports, batches: db.batches || [], publishes: db.publishes || [], publishPlatforms: publishMod.PLATFORMS, env,
+      projects: db.projects, exports: db.exports, batches: db.batches || [], publishes: db.publishes || [], publishAccounts: db.publishAccounts || [], publishPlatforms: publishMod.PLATFORMS, appInfo: { exePath: process.env.MVS_EXE_PATH || '', mcpPath: process.env.MVS_MCP_PATH || '', version: require('../package.json').version }, env,
       upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
       upstreamStatus: readUpstreamStatus(),
       exportsDir: store.exportsDir(),
@@ -202,27 +202,85 @@ async function handleApi(req, res, parts) {
     return send(res, 200, { ok: true });
   }
   // ---------- 发布分发 ----------
+  if (a === 'publish' && b === 'ai-copy' && req.method === 'POST') {
+    const body = await readJson(req);
+    const rec = (db.exports || []).find((x) => x.id === body.exportId);
+    if (!rec) return send(res, 404, { error: '成片不存在' });
+    const proj = db.projects.find((x) => x.id === rec.projectId) || { title: rec.projectTitle, aspect: '9:16', shots: [], editPlan: null };
+    const pfIds = [...new Set((Array.isArray(body.platforms) ? body.platforms : []).filter((x) => publishMod.byId(x)))];
+    if (!pfIds.length) return send(res, 400, { error: '先勾选要发布的平台' });
+    try {
+      const copies = await agents.generatePublishCopy(proj, pfIds);
+      return send(res, 200, { copies });
+    } catch (e) { return send(res, 502, { error: '文案生成失败：' + (e.message || e) }); }
+  }
+  if (a === 'publish' && b === 'accounts' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (!publishMod.byId(body.platform)) return send(res, 400, { error: '未知平台' });
+    const acc = { id: store.uid('pacc'), platform: body.platform, label: String(body.label || '账号').slice(0, 30), createdAt: Date.now() };
+    db.publishAccounts.unshift(acc);
+    store.save();
+    return send(res, 200, acc);
+  }
+  if (a === 'publish' && b === 'accounts' && c && req.method === 'DELETE') {
+    db.publishAccounts = (db.publishAccounts || []).filter((x) => x.id !== c);
+    store.save();
+    return send(res, 200, { ok: true });
+  }
+  if (a === 'publish' && b === 'open-window' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (!publishMod.byId(body.platform)) return send(res, 400, { error: '未知平台' });
+    db.pubWindowRequests = db.pubWindowRequests || [];
+    db.pubWindowRequests.push({ platform: body.platform, account: String(body.account || 'default').slice(0, 60), at: Date.now() });
+    if (db.pubWindowRequests.length > 20) db.pubWindowRequests = db.pubWindowRequests.slice(-20);
+    store.save();
+    return send(res, 200, { ok: true });
+  }
+  if (a === 'publish' && b === 'window-requests' && req.method === 'GET') {
+    const list = db.pubWindowRequests || [];
+    db.pubWindowRequests = [];
+    store.save();
+    return send(res, 200, { requests: list });
+  }
   if (a === 'publish' && req.method === 'POST' && !b) {
     const body = await readJson(req);
     const rec = db.exports.find((e) => e.id === body.exportId);
     if (!rec) return send(res, 404, { error: '成片不存在' });
-    const pfs = (Array.isArray(body.platforms) ? body.platforms : []).filter((x) => publishMod.byId(x));
-    if (!pfs.length) return send(res, 400, { error: '至少选一个平台' });
+    // 目标：targets [{platform, account}]（多账号）；兼容旧的 platforms [平台id]（默认账号）
+    let targets = [];
+    if (Array.isArray(body.targets) && body.targets.length) {
+      targets = body.targets.filter((t) => t && publishMod.byId(t.platform)).map((t) => ({ platform: t.platform, account: String(t.account || 'default').slice(0, 60) }));
+    } else {
+      targets = (Array.isArray(body.platforms) ? body.platforms : []).filter((x) => publishMod.byId(x)).map((x) => ({ platform: x, account: 'default' }));
+    }
+    if (!targets.length) return send(res, 400, { error: '至少选一个平台账号' });
     const proj = db.projects.find((x) => x.id === rec.projectId);
     const task = {
       id: store.uid('pub'), exportId: rec.id, file: rec.file,
       title: String(body.title || (proj && proj.editPlan && proj.editPlan.title) || rec.projectTitle || '').slice(0, 100),
       desc: String(body.desc || '').slice(0, 500),
       tags: String(body.tags || '').slice(0, 200),
+      scheduledAt: Number(body.scheduledAt) || 0,
       platforms: {}, createdAt: Date.now(),
     };
-    for (const pf of pfs) task.platforms[pf] = { status: 'pending', note: '', at: Date.now() };
+    const copies = (body.copies && typeof body.copies === 'object') ? body.copies : {};
+    for (const t of targets) {
+      const accRec = (db.publishAccounts || []).find((x) => x.id === t.account);
+      const key = t.platform + ':' + t.account;
+      const cp = copies[t.platform] || {};
+      task.platforms[key] = {
+        platform: t.platform, account: t.account, label: accRec ? accRec.label : '默认账号', status: 'pending', note: '', at: Date.now(),
+        title: String(cp.title || '').slice(0, 100), desc: String(cp.desc || '').slice(0, 800),
+        tags: (Array.isArray(cp.tags) ? cp.tags : []).map((x) => String(x).replace(/^#/, '').slice(0, 30)).filter(Boolean).slice(0, 12),
+      };
+    }
     db.publishes.unshift(task);
     store.save();
     return send(res, 200, task);
   }
   if (a === 'publish' && b === 'pending' && req.method === 'GET') {
-    const list = (db.publishes || []).filter((t) => Object.values(t.platforms || {}).some((x) => x.status === 'pending'));
+    const now = Date.now();
+    const list = (db.publishes || []).filter((t) => (t.scheduledAt || 0) <= now && Object.values(t.platforms || {}).some((x) => x.status === 'pending'));
     return send(res, 200, { tasks: list });
   }
   if (a === 'publish' && b && req.method === 'DELETE') {

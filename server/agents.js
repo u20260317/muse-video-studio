@@ -377,6 +377,49 @@ const raw = await upstream.chat([
 return applyOptimized(project, extractJsonArray(raw));
 }
 
+/* ---------------- 发布文案 Agent ---------------- */
+const PUBCOPY_SYS = [
+'你是资深短视频运营操盘手，专精各平台的发布文案（标题/描述/话题标签），深谙每个平台的调性与流量规则。',
+'根据给定的视频信息，为每个指定平台各写一套文案，严格只输出 JSON 对象，不要其他文字：',
+'{"common": {"title": "通用标题", "desc": "通用描述", "tags": ["话题1", "话题2"]}, "platforms": {"平台id": {"title": "...", "desc": "...", "tags": ["..."]}}}',
+'',
+'平台规则（platforms 里只写给定的平台）：',
+'1. 抖音：标题 ≤30 字，前 8 字必须抓人（悬念/利益/情绪），话题 3-5 个（1 个大流量词 + 细分词），描述一句话补钩子。',
+'2. 快手：标题接地气、口语化，像跟老铁唠嗑；话题 2-4 个。',
+'3. 哔哩哔哩：标题可到 40 字，信息量足、可带【】亮点标记；描述 2-3 句讲清内容看点；标签 4-6 个偏垂类。',
+'4. 小红书：标题带 1-2 个 emoji，种草/氛围感语气；描述多分行感（用空格与 emoji 分隔要点）；话题 5-8 个。',
+'5. 视频号：稳重正能量，标题端正不标题党；描述可带一句转发引导；话题 2-3 个。',
+'6. YouTube：英文标题（可中英双语），SEO 关键词前置；描述 2-3 句英文 + 一句中文；hashtag 恰好 3 个英文。',
+'7. TikTok：英文 caption 一句钩子 + 一句互动提问；hashtag 4-6 个英文（大词+垂类词混合）。',
+'8. Instagram：英文 caption，温度感排版；hashtag 8-12 个英文，分大词与垂类词。',
+'9. 微博：正文即描述，话题用 #话题# 双井号格式写进 desc 里 2-3 个；title 给一句话摘要。',
+'10. 百家号/头条号/番茄视频：标题信息完整、关键词明确，不标题党；描述 1-2 句概括；话题 2-4 个。',
+'',
+'通用：tags 数组里只放话题词本身（不带 # 号，微博除外按规则写进 desc）；祝福类内容要把祝福语放进标题或描述显眼处；禁止编造视频里没有的内容；禁止敏感词与极限词（最/第一/国家级）。',
+].join('\n');
+
+async function generatePublishCopy(project, platformIds) {
+const publishMod = require('./publish');
+const names = (platformIds || []).map((id) => { const pf = publishMod.byId(id); return pf ? id + '（' + pf.name + '）' : null; }).filter(Boolean);
+const ep = (project && project.editPlan) || {};
+const info = [
+'视频主题/标题：' + ((project && project.title) || ''),
+ep.title ? '剪辑方案标题：' + ep.title : '',
+ep.coverText ? '封面字：' + ep.coverText : '',
+'画幅：' + ((project && project.aspect) || '9:16'),
+(project && project.shots && project.shots.length) ? '镜头字幕：' + project.shots.map((x) => x.caption || '').filter(Boolean).slice(0, 8).join(' / ') : '',
+].filter(Boolean).join('\n');
+const raw = await upstream.chat([
+{ role: 'system', content: sysFor('pubcopy', PUBCOPY_SYS) },
+{ role: 'user', content: info + '\n\n需要文案的平台：' + names.join('、') },
+], 300000);
+const obj = extractJsonObject(raw, '发布文案 Agent');
+const norm = (c) => c ? { title: String(c.title || '').slice(0, 100), desc: String(c.desc || '').slice(0, 800), tags: (Array.isArray(c.tags) ? c.tags : []).map((x) => String(x).replace(/^#/, '').slice(0, 30)).filter(Boolean).slice(0, 12) } : null;
+const out = { common: norm(obj.common) || { title: '', desc: '', tags: [] }, platforms: {} };
+for (const id of platformIds || []) { const c = norm(obj.platforms && obj.platforms[id]); if (c) out.platforms[id] = c; }
+return out;
+}
+
 const AGENT_DEFS = [
   { key: 'screenwriter', name: '编剧 Writer', desc: '一句话想法 → 故事大纲：卖点、人物、因果节拍链、钩子与收尾', def: SCREENWRITER_SYS },
   { key: 'art', name: '美术 Art Director', desc: '大纲 → 视觉圣经：人物连戏锁、场景风格、全片质感（跨镜头一致性）', def: ART_SYS },
@@ -386,6 +429,8 @@ const AGENT_DEFS = [
   { key: 'editor', name: '剪辑 Editor', desc: '成片前给剪辑方案：节奏、字幕样式、BGM 音量、封面帧、标题', def: EDITOR_SYS },
   { key: 'planner', name: '导演策划 Planner（制片人）', desc: '决策引擎的大脑：看主题自动选技能包、定镜头策略', def: PLANNER_SYS },
   { key: 'prompteng', name: '提示词工程师 Prompt Engineer', desc: '逐镜优化生成提示词（六段式/连戏锁/负面词）；审片打回时定点回炉改词', def: PROMPT_ENG_SYS },
+,
+  { key: 'pubcopy', name: '发布文案 Copywriter', desc: '按各平台调性一键生成标题/描述/#话题（抖音钩子、B站长标题、小红书 emoji、YouTube 英文 SEO 等）', def: PUBCOPY_SYS },
 ];
 
-module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, planForTopic, optimizePrompts, repairShots, SHOT_FORMULA, AGENT_DEFS };
+module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, planForTopic, optimizePrompts, repairShots, generatePublishCopy, SHOT_FORMULA, AGENT_DEFS };

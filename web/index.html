@@ -160,6 +160,7 @@
     <section id="view-publish" class="view hidden">
       <h2 class="page-title">发布分发</h2>
       <p class="hint">成片一键发多平台：抖音 / 快手 / B站 / 小红书 / 视频号 / YouTube / TikTok。每个平台用独立窗口登录（菜单「发布」里打开对应窗口登录一次，登录态会记住）。建好任务后执行器自动打开平台上传页、挂载视频、填标题简介并点发布；遇到登录、分区选择等必须人工的步骤，窗口会留给你接手，任务状态如实显示。</p>
+      <div id="pubAccounts" class="pf-wall"></div>
       <div class="card">
         <h3 style="margin-top:0">新建发布任务</h3>
         <label>成片
@@ -174,7 +175,17 @@
         <label>标签（逗号分隔）
           <input id="pubTags" type="text" placeholder="如：生日祝福,祝福视频,正能量">
         </label>
-        <div id="pubPlatforms" class="row wrap" style="margin:8px 0"></div>
+        <div class="row" style="margin:4px 0 8px">
+          <button id="btnAiCopy" class="btn gold">✨ Muse 一键生成发布文案</button>
+          <span class="hint">按每个平台的调性分别生成标题 / 描述 / #话题（抖音钩子、B站长标题、小红书 emoji、YouTube 英文 SEO…），生成后建任务时自动各用各的。</span>
+        </div>
+        <div id="pubCopyPreview" style="margin-bottom:8px"></div>
+        <label>发布到（按平台选账号，可多选）
+          <div id="pubTargets" style="margin:6px 0"></div>
+        </label>
+        <label>定时发布（留空 = 立即发布）
+          <input id="pubWhen" type="datetime-local">
+        </label>
         <button id="btnCreatePublish" class="btn primary">创建发布任务</button>
         <p class="hint">国际平台（YouTube/TikTok）的发布窗口自动走系统代理；大陆平台直连。平台窗口没登录时任务会停在「需登录」，先去菜单「发布」打开窗口登录。</p>
       </div>
@@ -199,6 +210,7 @@
           <button class="subitem" data-sub="proxy">🌐 代理</button>
           <button class="subitem" data-sub="engine">📜 引擎日志</button>
           <button class="subitem" data-sub="agents">🤖 Agent 提示词</button>
+          <button class="subitem" data-sub="mcp">🔌 MCP 接入</button>
         </div>
         <div class="settings-main">
           <div class="settings-card" data-subpanel="general">
@@ -229,6 +241,13 @@
               <button id="btnSaveAgentPrompts" class="btn primary">保存全部</button>
               <span id="agentPromptMsg" class="hint"></span>
             </div>
+          </div>
+          <div class="settings-card hidden" data-subpanel="mcp">
+            <h4 style="margin-top:0">MCP 接入（让外部 AI 工具直接调本软件）</h4>
+            <p class="hint">本软件内置 MCP Server：Claude Desktop、Cursor、Cline 等支持 MCP 的工具，连上后就能直接调用「智能成片 / 批量生产 / AI 发布文案 / 创建发布任务」等工具。把下面配置加进那个工具的 MCP 配置文件，<b>保持本软件开着</b>即可。路径已按你这台机器的实际安装位置生成。</p>
+            <pre id="mcpConfig" class="logbox" style="max-height:260px"></pre>
+            <button id="btnCopyMcp" class="btn small">复制配置</button>
+            <p class="hint">工具清单：get_state（概览）、create_video（一句话智能成片）、start_batch（批量生产）、list_exports（成片库）、ai_publish_copy（AI 发布文案）、create_publish_task（建发布任务）、list_publish_tasks（发布状态）。</p>
           </div>
           <div class="settings-card hidden" data-subpanel="engine">
             <div class="row between">

@@ -19,6 +19,8 @@ function defaultDb() {
     libraryCustom: [],  // 用户自定义素材库条目 {id, cat, item}
     libraryHidden: [],  // 预留：被隐藏的内置条目 key（cat#id或name）
     publishes: [],      // 发布任务 {id,exportId,file,title,desc,tags,platforms:{pf:{status,note,at}},createdAt}
+    publishAccounts: [], // 发布账号 {id,platform,label,createdAt}（每平台可多账号，各自独立登录窗）
+    pubWindowRequests: [], // 待主进程处理的打开窗口请求 {platform,account,at}
   };
 }
 
@@ -38,6 +40,8 @@ function load() {
     if (!db.libraryCustom) db.libraryCustom = [];
     if (!db.libraryHidden) db.libraryHidden = [];
     if (!db.publishes) db.publishes = [];
+    if (!db.publishAccounts) db.publishAccounts = [];
+    if (!db.pubWindowRequests) db.pubWindowRequests = [];
   } catch {
     db = defaultDb();
     persist();

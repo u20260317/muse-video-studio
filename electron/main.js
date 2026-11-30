@@ -275,6 +275,8 @@ function startServer() {
       MVS_UPSTREAM_MSG: upstreamMsg || '',
       MVS_UPSTREAM_STATUS_FILE: upstreamStatusFile(),
       MVS_SYSTEM_PROXY: systemProxyUrl() || '',
+      MVS_EXE_PATH: process.execPath,
+      MVS_MCP_PATH: app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked', 'mcp', 'server.js') : path.join(__dirname, '..', 'mcp', 'server.js'),
       MVS_UPSTREAM_LOG_FILES: [path.join(app.getPath('userData'), 'upstream-setup.log'), path.join(app.getPath('userData'), 'upstream.log')].join(path.delimiter),
     },
     stdio: 'ignore',
@@ -592,6 +594,32 @@ const PUBLISH_RECIPES = {
     titleSel: ['[contenteditable="true"]'],
     descSel: ['[contenteditable="true"]', 'div[data-text="true"]'],
     publishTexts: ['发布', 'Post'], successTexts: ['已发布', 'Your video is being uploaded'], successUrl: [] },
+  baijiahao: { name: '百家号', intl: false, uploadUrl: 'https://baijiahao.baidu.com/builder/rc/edit?type=video',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['input[placeholder*="标题"]'],
+    descSel: ['textarea[placeholder*="简介"]', '[contenteditable="true"]'],
+    publishTexts: ['发布'], successTexts: ['发布成功'], successUrl: [] },
+  toutiao: { name: '头条号', intl: false, uploadUrl: 'https://mp.toutiao.com/profile_v4/xigua/upload-video',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['input[placeholder*="标题"]'],
+    descSel: ['textarea[placeholder*="简介"]', '[contenteditable="true"]'],
+    publishTexts: ['发布'], successTexts: ['发布成功'], successUrl: [] },
+  fanqie: { name: '番茄视频', intl: false, uploadUrl: 'https://pugc.yueduwuxian.com/fqvideo/home/publish-video',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['input[placeholder*="标题"]'],
+    descSel: ['textarea[placeholder*="简介"]', '[contenteditable="true"]'],
+    publishTexts: ['发布'], successTexts: ['发布成功'], successUrl: [] },
+  weibo: { name: '微博', intl: false, titleInDesc: true, uploadUrl: 'https://weibo.com/',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['textarea[placeholder*="新鲜事"]', 'textarea'],
+    descSel: ['textarea[placeholder*="新鲜事"]', 'textarea'],
+    publishTexts: ['发送'], successTexts: ['发布成功'], successUrl: [] },
+  instagram: { name: 'Instagram', intl: true, titleInDesc: true, uploadUrl: 'https://www.instagram.com/',
+    preClick: ['创建', 'Create'],
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['textarea[placeholder*="标题"]', 'div[contenteditable="true"]'],
+    descSel: ['textarea[aria-label*="标题"]', 'textarea[placeholder*="写下"]', 'div[contenteditable="true"]'],
+    publishTexts: ['分享', 'Share'], successTexts: ['已分享', '帖子已分享', 'Your post has been shared'], successUrl: [] },
 };
 const pubWins = {};
 let publishRunning = false;
@@ -615,13 +643,14 @@ function platformRequest(method, pathname, body) {
     req.end();
   });
 }
-async function pubReport(taskId, pf, status, note) {
-  try { await platformRequest('POST', '/api/publish/' + taskId + '/platform/' + pf, { status, note }); } catch {}
+async function pubReport(taskId, key, status, note) {
+  try { await platformRequest('POST', '/api/publish/' + taskId + '/platform/' + encodeURIComponent(key), { status, note }); } catch {}
 }
-function getPublishWindow(pf) {
-  if (pubWins[pf] && !pubWins[pf].isDestroyed()) return pubWins[pf];
+function getPublishWindow(pf, accId) {
+  const wkey = pf + ':' + (accId || 'default');
+  if (pubWins[wkey] && !pubWins[wkey].isDestroyed()) return pubWins[wkey];
   const r = PUBLISH_RECIPES[pf];
-  const partition = 'persist:mvs-pub-' + pf;
+  const partition = (!accId || accId === 'default') ? 'persist:mvs-pub-' + pf : 'persist:mvs-pub-' + pf + '-' + accId;
   const ses = session.fromPartition(partition);
   const proxy = (detectProxyEnv().HTTP_PROXY || '').trim();
   if (r.intl && proxy) ses.setProxy({ proxyRules: proxy }).catch(() => {});
@@ -630,13 +659,13 @@ function getPublishWindow(pf) {
     width: 1180, height: 840, title: '发布 · ' + r.name, autoHideMenuBar: true,
     webPreferences: { partition, contextIsolation: true, nodeIntegration: false },
   });
-  win.on('closed', () => { delete pubWins[pf]; });
-  pubWins[pf] = win;
+  win.on('closed', () => { delete pubWins[wkey]; });
+  pubWins[wkey] = win;
   return win;
 }
-function openPublishWindow(pf, url) {
-  const win = getPublishWindow(pf);
-  win.loadURL(url || PUBLISH_RECIPES[pf].uploadUrl);
+function openPublishWindow(pf, accId, url) {
+  const win = getPublishWindow(pf, accId);
+  win.loadURL(typeof url === 'string' && url ? url : PUBLISH_RECIPES[pf].uploadUrl);
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
   return win;
@@ -684,31 +713,32 @@ async function pubClickText(win, texts) {
     'if(hit){hit.click();return hit.textContent.trim();}}return null;})()';
   return pubEval(win.webContents, expr);
 }
-async function runPublishTask(task, pf, exportsDir) {
+async function runPublishTask(task, key, target, exportsDir) {
+  const pf = target.platform;
   const r = PUBLISH_RECIPES[pf];
   if (!r) return;
   const filePath = path.join(exportsDir, task.file);
-  if (!fs.existsSync(filePath)) { await pubReport(task.id, pf, 'failed', '成片文件不存在：' + task.file); return; }
-  const win = openPublishWindow(pf, r.uploadUrl);
+  if (!fs.existsSync(filePath)) { await pubReport(task.id, key, 'failed', '成片文件不存在：' + task.file); return; }
+  const win = openPublishWindow(pf, target.account, r.uploadUrl);
   const wc = win.webContents;
-  await pubReport(task.id, pf, 'uploading', '正在打开' + r.name + '上传页…');
+  await pubReport(task.id, key, 'uploading', '正在打开' + r.name + '上传页…');
   await pubWaitLoad(win, 60000);
   await pubSleep(3500);
   const url = wc.getURL();
   const headText = (await pubEval(wc, 'document.body ? document.body.innerText.slice(0, 1500) : ""')) || '';
   if (/login|passport|signin|sign-in/i.test(url) || (/扫码登录|请先登录|登录后/.test(headText) && !/发布视频|上传视频/.test(headText))) {
-    await pubReport(task.id, pf, '需登录', '请在弹出的' + r.name + '窗口里完成登录，然后在本页点「重试」');
+    await pubReport(task.id, key, '需登录', '请在弹出的' + r.name + '窗口里完成登录，然后在本页点「重试」');
     return;
   }
   if (r.preClick) { await pubClickText(win, r.preClick); await pubSleep(2500); }
   const okFile = await pubSetFile(win, r.fileSel, filePath);
   if (!okFile) {
     const t2 = (await pubEval(wc, 'document.body ? document.body.innerText.slice(0, 1500) : ""')) || '';
-    if (/登录|扫码/.test(t2)) { await pubReport(task.id, pf, '需登录', '请在弹出的' + r.name + '窗口里完成登录，然后在本页点「重试」'); return; }
-    await pubReport(task.id, pf, '待手动', '没找到上传入口，窗口已打开，请手动选成片上传（' + filePath + '）');
+    if (/登录|扫码/.test(t2)) { await pubReport(task.id, key, '需登录', '请在弹出的' + r.name + '窗口里完成登录，然后在本页点「重试」'); return; }
+    await pubReport(task.id, key, '待手动', '没找到上传入口，窗口已打开，请手动选成片上传（' + filePath + '）');
     return;
   }
-  await pubReport(task.id, pf, 'uploading', '文件已挂载，等待平台上传/处理…');
+  await pubReport(task.id, key, 'uploading', '文件已挂载，等待平台上传/处理…');
   const deadline = Date.now() + 12 * 60 * 1000;
   let formReady = false;
   while (Date.now() < deadline) {
@@ -718,19 +748,22 @@ async function runPublishTask(task, pf, exportsDir) {
     try { st = JSON.parse(stRaw || 'null'); } catch {}
     if (st && st.has && !st.up) { formReady = true; break; }
   }
-  if (!formReady) { await pubReport(task.id, pf, '待手动', '上传等待超时，窗口里会继续传，传完请手动填写并发布'); return; }
-  const tagLine = task.tags ? String(task.tags).split(/[,，、\s]+/).filter(Boolean).map((t) => '#' + t.replace(/^#/, '')).join(' ') : '';
-  let descFull = (task.desc || '') + (tagLine ? '\n' + tagLine : '');
+  if (!formReady) { await pubReport(task.id, key, '待手动', '上传等待超时，窗口里会继续传，传完请手动填写并发布'); return; }
+  const cpTagsArr = (target.tags && target.tags.length) ? target.tags : (task.tags ? String(task.tags).split(/[,，、\s]+/).filter(Boolean) : []);
+  const tagLine = cpTagsArr.map((t) => '#' + String(t).replace(/^#/, '')).join(' ');
+  const cpTitle = target.title || task.title || '';
+  const cpDesc = target.desc || task.desc || '';
+  let descFull = cpDesc + (tagLine ? '\n' + tagLine : '');
   if (r.titleInDesc) {
-    descFull = (task.title || '') + (descFull ? '\n' + descFull : '');
-  } else if (task.title) {
-    await pubFill(win, r.titleSel, String(task.title).slice(0, 100));
+    descFull = cpTitle + (descFull ? '\n' + descFull : '');
+  } else if (cpTitle) {
+    await pubFill(win, r.titleSel, String(cpTitle).slice(0, 100));
   }
   if (descFull.trim()) await pubFill(win, r.descSel, descFull);
   await pubSleep(1200);
   const clicked = await pubClickText(win, r.publishTexts);
-  if (!clicked) { await pubReport(task.id, pf, '待手动', '标题简介已填好，但没找到发布按钮，请在窗口里手动点发布'); return; }
-  await pubReport(task.id, pf, 'uploading', '已点发布，等待平台确认…');
+  if (!clicked) { await pubReport(task.id, key, '待手动', '标题简介已填好，但没找到发布按钮，请在窗口里手动点发布'); return; }
+  await pubReport(task.id, key, 'uploading', '已点发布，等待平台确认…');
   const dl2 = Date.now() + 45000;
   let confirmed = false;
   while (Date.now() < dl2) {
@@ -740,10 +773,17 @@ async function runPublishTask(task, pf, exportsDir) {
     const t = (await pubEval(wc, 'document.body ? document.body.innerText.slice(0, 3000) : ""')) || '';
     if ((r.successTexts || []).some((x) => t.includes(x))) { confirmed = true; break; }
   }
-  if (confirmed) await pubReport(task.id, pf, 'done', '平台已确认发布');
-  else await pubReport(task.id, pf, '待手动', '已提交但未等到平台确认，请在窗口里确认发布状态');
+  if (confirmed) await pubReport(task.id, key, 'done', '平台已确认发布');
+  else await pubReport(task.id, key, '待手动', '已提交但未等到平台确认，请在窗口里确认发布状态');
 }
 async function publishPoll() {
+  // 先处理界面发来的「打开某账号窗口」请求（登录用）
+  try {
+    const wr = await platformRequest('GET', '/api/publish/window-requests');
+    for (const q of (wr.json && wr.json.requests) || []) {
+      if (PUBLISH_RECIPES[q.platform]) openPublishWindow(q.platform, q.account || 'default');
+    }
+  } catch {}
   if (publishRunning) return;
   let data = null;
   try { const r = await platformRequest('GET', '/api/publish/pending'); data = r.json; } catch { return; }
@@ -752,11 +792,12 @@ async function publishPoll() {
   let exportsDir = path.join(dataDir(), 'exports');
   try { const st = await platformRequest('GET', '/api/state'); if (st.json && st.json.exportsDir) exportsDir = st.json.exportsDir; } catch {}
   for (const task of tasks) {
-    const pf = Object.keys(task.platforms || {}).find((k) => task.platforms[k].status === 'pending');
-    if (!pf) continue;
+    const key = Object.keys(task.platforms || {}).find((k) => task.platforms[k].status === 'pending');
+    if (!key) continue;
+    const target = task.platforms[key].platform ? task.platforms[key] : { platform: key, account: 'default' };
     publishRunning = true;
-    try { await runPublishTask(task, pf, exportsDir); }
-    catch (e) { await pubReport(task.id, pf, 'failed', String((e && e.message) || e).slice(0, 200)); }
+    try { await runPublishTask(task, key, target, exportsDir); }
+    catch (e) { await pubReport(task.id, key, 'failed', String((e && e.message) || e).slice(0, 200)); }
     finally { publishRunning = false; }
     return;
   }
@@ -804,8 +845,8 @@ function buildMenu() {
     {
       label: '发布',
       submenu: Object.entries(PUBLISH_RECIPES).map(([id, r]) => ({
-        label: '打开' + r.name + '窗口（登录/查看）',
-        click: () => openPublishWindow(id),
+        label: '打开' + r.name + '窗口（默认账号·登录/查看）',
+        click: () => openPublishWindow(id, 'default'),
       })),
     },
   ];
