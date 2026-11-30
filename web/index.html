@@ -292,6 +292,11 @@
             <p class="hint">本软件内置 MCP Server：Claude Desktop、Cursor、Cline 等支持 MCP 的工具，连上后就能直接调用「智能成片 / 批量生产 / AI 发布文案 / 创建发布任务」等工具。把下面配置加进那个工具的 MCP 配置文件，<b>保持本软件开着</b>即可。路径已按你这台机器的实际安装位置生成。</p>
             <pre id="mcpConfig" class="logbox" style="max-height:260px"></pre>
             <button id="btnCopyMcp" class="btn small">复制配置</button>
+            <div class="row" style="margin-top:8px">
+              <button id="btnMcpClaude" class="btn small">一键写入 Claude Desktop</button>
+              <button id="btnMcpCursor" class="btn small">一键写入 Cursor</button>
+            </div>
+            <p class="hint">一键写入会把配置自动合并进对应工具的配置文件（已有的其它 MCP 配置不会被覆盖），写完重启那个工具即可生效；Cline 等其它工具用「复制配置」手动粘贴。</p>
             <p class="hint">工具清单：get_state（概览）、create_video（一句话智能成片）、start_batch（批量生产）、list_exports（成片库）、ai_publish_copy（AI 发布文案）、create_publish_task（建发布任务）、list_publish_tasks（发布状态）。</p>
           </div>
           <div class="settings-card hidden" data-subpanel="engine">

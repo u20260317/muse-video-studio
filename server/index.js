@@ -20,6 +20,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { URL } = require('url');
 const store = require('./store');
 const upstream = require('./upstream');
@@ -144,6 +145,35 @@ async function handleApi(req, res, parts) {
     const files = (process.env.MVS_UPSTREAM_LOG_FILES || '').split(path.delimiter).filter(Boolean);
     const text = files.map((f) => '===== ' + path.basename(f) + ' =====\n' + tailLines(f, 80)).join('\n');
     return send(res, 200, { text: text || '（无日志文件）' });
+  }
+  if (a === 'mcp' && b === 'install' && req.method === 'POST') {
+    const body = await readJson(req);
+    const target = body && body.target;
+    const exePath = process.env.MVS_EXE_PATH || '';
+    const mcpPath = process.env.MVS_MCP_PATH || '';
+    if (!exePath || !mcpPath) return send(res, 400, { error: '未在桌面应用中运行，无法定位程序路径' });
+    const home = os.homedir();
+    let file = null, label = '';
+    if (target === 'claude') {
+      label = 'Claude Desktop';
+      file = process.platform === 'win32'
+        ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
+        : process.platform === 'darwin'
+          ? path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+          : path.join(home, '.config', 'Claude', 'claude_desktop_config.json');
+    } else if (target === 'cursor') {
+      label = 'Cursor';
+      file = path.join(home, '.cursor', 'mcp.json');
+    } else return send(res, 400, { error: '未知目标' });
+    let cfg = {};
+    try { const parsed = JSON.parse(fs.readFileSync(file, 'utf8')); if (parsed && typeof parsed === 'object') cfg = parsed; } catch {}
+    if (!cfg.mcpServers || typeof cfg.mcpServers !== 'object') cfg.mcpServers = {};
+    cfg.mcpServers['muse-video-studio'] = { command: exePath, args: [mcpPath], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+    } catch (e) { return send(res, 500, { error: '写入失败：' + String(e.message || e) }); }
+    return send(res, 200, { ok: true, file, label });
   }
   if (a === 'workflows' && b === 'export' && req.method === 'GET') {
     const wf = {

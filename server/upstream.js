@@ -140,12 +140,18 @@ async function poolAccounts() {
     expires_at: a.expires_at || null,
     cookie_count: a.cookie_count ?? (a.cookies_exp ? Object.keys(a.cookies_exp).length : null),
     proxyStatus: a.proxy_status || null,
+    proxy: a.proxy || null,
   }));
 }
 
 async function testProxy(id) {
   // 引擎自带检测：经账号代理取出口 IP + 顺带验 Muse 会话，结果会存回账号 proxy_status
-  return req('POST', '/admin/accounts/' + encodeURIComponent(id) + '/proxy/test', {}, 90000);
+  // 引擎要求请求体带 {proxy: 账号代理对象}（与官方管理页一致）；空 {} 会被 FastAPI 以 422 拒绝。
+  // 账号没存代理时不带 body，引擎会回退用已保存的代理。
+  const accounts = await poolAccounts();
+  const acc = accounts.find((x) => x.id === id);
+  const body = acc && acc.proxy ? { proxy: acc.proxy } : undefined;
+  return req('POST', '/admin/accounts/' + encodeURIComponent(id) + '/proxy/test', body, 90000);
 }
 
 module.exports = { health, createVideo, pollVideo, createImageTask, pollImageTask, downloadMedia, cfg, chat, poolAccounts, testProxy , chatTagged: (tag, messages, timeoutMs) => chat(messages, timeoutMs, tag) };

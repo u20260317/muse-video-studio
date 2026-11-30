@@ -13,6 +13,7 @@ const crypto = require('crypto');
 
 const PORT = 8787;
 const UPSTREAM_PORT = 18610;
+const APP_ICON = path.join(__dirname, '..', 'web', 'icon.png');
 const BASE = 'http://127.0.0.1:' + PORT;
 let serverProc = null;
 let upstreamProc = null;
@@ -206,7 +207,7 @@ function restartUpstream() {
 async function startUpstreamInBackground(py, key) {
   const runtime = upstreamRuntimeDir();
   const logFile = path.join(app.getPath('userData'), 'upstream-setup.log');
-  const childEnv = { ...process.env, ...detectProxyEnv() };
+  const childEnv = { ...process.env, ...detectProxyEnv(), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };
   const venvDir = path.join(runtime, '.venv');
   const venvPy = process.platform === 'win32'
     ? path.join(venvDir, 'Scripts', 'python.exe')
@@ -318,13 +319,13 @@ function killTree(proc) {
 async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320, height: 880, minWidth: 980, minHeight: 640,
-    title: 'Muse Video Studio', backgroundColor: '#0a0d16',
+    title: 'Muse Video Studio', backgroundColor: '#160a2a', icon: APP_ICON,
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
   mainWindow.on('closed', () => { mainWindow = null; });
   await mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
-    '<body style="background:#0a0d16;color:#e6ebf2;font-family:sans-serif;padding:48px">' +
-    '<h2 style="color:#4fe3c1">🎬 Muse Video Studio</h2>' +
+    '<body style="background:#160a2a;color:#e6ebf2;font-family:sans-serif;padding:48px">' +
+    '<h2 style="color:#f3d27a">🎬 Muse Video Studio</h2>' +
     '<p id="st">正在启动…</p>' +
     '<p style="color:#7186a5;font-size:13px">一体化版本：内置上游引擎与 FFmpeg，首次启动需要准备 Python 环境，请稍候。</p></body>'));
   // 1) 同步准备上游文件与 Key（快），先把平台打开，上游在后台拉起，不阻塞界面
@@ -349,7 +350,7 @@ async function createWindow() {
   } catch (e) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       await mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
-        '<body style="background:#0a0d16;color:#e6ebf2;font-family:sans-serif;padding:40px"><h2>本地服务没能启动</h2><p>' +
+        '<body style="background:#160a2a;color:#e6ebf2;font-family:sans-serif;padding:40px"><h2>本地服务没能启动</h2><p>' +
         e.message + '</p><p>请确认 8787 端口没有被其他程序占用，然后重启应用。</p></body>'));
     }
     return;
@@ -362,7 +363,7 @@ function openAdminWindow() {
   if (adminWindow && !adminWindow.isDestroyed()) { adminWindow.focus(); return; }
   adminWindow = new BrowserWindow({
     width: 1080, height: 760, minWidth: 720, minHeight: 520,
-    title: '账号管理 · muse2api（多账号池，引擎自动轮换）', backgroundColor: '#0a0d16',
+    title: '账号管理 · muse2api（多账号池，引擎自动轮换）', backgroundColor: '#160a2a', icon: APP_ICON,
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
   adminWindow.setMenu(null);
@@ -383,7 +384,7 @@ function openAccountWindow(acc) {
   const win = new BrowserWindow({
     width: 1060, height: 780, minWidth: 700, minHeight: 520,
     title: '账号小窗 · ' + acc.label + '（登录 muse.ai 成功后会自动同步到账号池）',
-    backgroundColor: '#0a0d16',
+    backgroundColor: '#160a2a', icon: APP_ICON,
     webPreferences: { session: session.fromPartition(accountPartition(acc.id)), contextIsolation: true, nodeIntegration: false },
   });
   win.setMenu(Menu.buildFromTemplate([
@@ -664,7 +665,7 @@ function getPublishWindow(pf, accId) {
   if (r.intl && proxy) ses.setProxy({ proxyRules: proxy }).catch(() => {});
   else if (!r.intl) ses.setProxy({ mode: 'direct' }).catch(() => {});
   const win = new BrowserWindow({
-    width: 1180, height: 840, title: '发布 · ' + r.name, autoHideMenuBar: true,
+    width: 1180, height: 840, title: '发布 · ' + r.name, autoHideMenuBar: true, icon: APP_ICON,
     webPreferences: { partition, contextIsolation: true, nodeIntegration: false },
   });
   win.on('closed', () => { delete pubWins[wkey]; });

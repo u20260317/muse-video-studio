@@ -950,6 +950,17 @@ $('btnCreatePublish').onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+const mcpInstall = async (target, label) => {
+  try {
+    const r = await api('POST', '/api/mcp/install', { target });
+    toast('已写入 ' + label + ' 配置（' + r.file + '），重启 ' + label + ' 即可生效');
+  } catch (e) { toast('写入失败：' + e.message, true); }
+};
+const btnMcpClaude = $('btnMcpClaude');
+if (btnMcpClaude) btnMcpClaude.onclick = () => mcpInstall('claude', 'Claude Desktop');
+const btnMcpCursor = $('btnMcpCursor');
+if (btnMcpCursor) btnMcpCursor.onclick = () => mcpInstall('cursor', 'Cursor');
+
 const btnCopyMcp = $('btnCopyMcp');
 if (btnCopyMcp) btnCopyMcp.onclick = async () => {
   const el = $('mcpConfig');

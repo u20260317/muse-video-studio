@@ -464,3 +464,11 @@ details.libsec > .libsec-body { padding: 4px 12px 12px; }
 .agent-bar > div { height: 100%; background: linear-gradient(90deg, #a87f22, var(--gold) 45%, var(--gold2)); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* 代码/日志块（MCP 配置等）：深底描金、长路径自动换行不溢出 */
+.logbox {
+  background: #0d0519; border: 1px solid rgba(212, 175, 55, .4); border-radius: 8px;
+  padding: 12px 14px; font-family: ui-monospace, Consolas, "Courier New", monospace;
+  font-size: 12px; line-height: 1.65; color: #ecdfc2;
+  white-space: pre-wrap; word-break: break-all; overflow: auto;
+}
