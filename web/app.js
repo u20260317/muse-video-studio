@@ -353,7 +353,7 @@ function showView(v) {
   }
   document.querySelectorAll('.navitem').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   if (v === 'accounts') loadPoolAccounts();
-  if (v === 'settings') refreshUpstreamLog();
+  if (v === 'settings') { refreshUpstreamLog(); loadPoolAccounts(); }
 }
 document.querySelectorAll('.navitem').forEach((b) => { b.onclick = () => showView(b.dataset.view); });
 showView('studio');
@@ -382,6 +382,7 @@ async function loadPoolAccounts() {
     const accs = r.accounts || [];
     const badge = $('navAccCount');
     if (badge) { badge.textContent = accs.length; badge.classList.toggle('hidden', !accs.length); }
+    renderProxyPanel(accs);
     if (!accs.length) {
       box.innerHTML = '<div class="empty">账号池还是空的，用菜单「上游 → ＋账号小窗：登录新账号」登录一个小号，登录成功会自动同步进来</div>';
       return;
@@ -429,6 +430,41 @@ async function loadPoolAccounts() {
     box.innerHTML = '<p class="hint">读取账号池失败：' + e.message + '（引擎未连通时读不到）</p>';
   }
 }
+// 设置页子分页
+document.querySelectorAll('.subitem').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('.subitem').forEach((x) => x.classList.toggle('active', x === b));
+    document.querySelectorAll('[data-subpanel]').forEach((el) => el.classList.toggle('hidden', el.dataset.subpanel !== b.dataset.sub));
+    if (b.dataset.sub === 'proxy') loadPoolAccounts();
+    if (b.dataset.sub === 'engine') refreshUpstreamLog();
+  };
+});
+function renderProxyPanel(accs) {
+  const sys = $('proxySysRow');
+  if (sys) {
+    sys.innerHTML = '';
+    const k = document.createElement('span'); k.className = 'proxy-sys-k'; k.textContent = '系统代理';
+    const v = document.createElement('span'); v.className = 'proxy-sys-v';
+    v.textContent = state && state.systemProxy ? state.systemProxy + '（已侦测，自动绑账号）' : '未侦测到本机系统代理';
+    sys.appendChild(k); sys.appendChild(v);
+  }
+  const box = $('proxyAccList');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!accs.length) { box.innerHTML = '<p class="hint">账号池还是空的，先去账号页登录一个小号。</p>'; return; }
+  for (const a of accs) {
+    const row = document.createElement('div');
+    row.className = 'proxy-row';
+    const nm = document.createElement('span'); nm.className = 'proxy-name'; nm.textContent = a.label || '未命名账号';
+    const ad = document.createElement('span'); ad.className = 'proxy-addr'; ad.textContent = a.proxy || '直连（无代理）';
+    const chip = document.createElement('span');
+    chip.className = 'badge ' + (a.proxy ? 'done' : 'failed');
+    chip.textContent = a.proxy ? '走代理' : '未绑代理';
+    row.appendChild(nm); row.appendChild(ad); row.appendChild(chip);
+    box.appendChild(row);
+  }
+}
+
 $('btnRefreshPool').onclick = loadPoolAccounts;
 $('btnOpenPool').onclick = () => window.open(((state && state.settings.upstreamBaseUrl) || 'http://127.0.0.1:18610') + '/admin', '_blank');
 

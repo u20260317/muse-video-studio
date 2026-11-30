@@ -105,6 +105,7 @@ async function handleApi(req, res, parts) {
       upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
       upstreamStatus: readUpstreamStatus(),
       exportsDir: store.exportsDir(),
+      systemProxy: process.env.MVS_SYSTEM_PROXY || '',
     });
   }
   if (a === 'pool-accounts' && req.method === 'GET') {

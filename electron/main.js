@@ -20,6 +20,24 @@ let mainWindow = null;
 let upstreamMsg = '';
 let upstreamKey = null;
 
+// 便携化：全部数据放程序目录下的 MuseVideoStudio-Data（不占 C 盘），
+// 首次启动自动把 %APPDATA% 下的老数据整份迁移过来（账号登录、项目、引擎都在内）。
+try {
+  const defaultUserData = app.getPath('userData');
+  const portableBase = app.isPackaged ? path.dirname(process.execPath) : path.join(__dirname, '..');
+  const portableUserData = path.join(portableBase, 'MuseVideoStudio-Data', 'userData');
+  if (path.resolve(defaultUserData) !== path.resolve(portableUserData)) {
+    if (!fs.existsSync(portableUserData) && fs.existsSync(defaultUserData)) {
+      try {
+        fs.mkdirSync(path.dirname(portableUserData), { recursive: true });
+        fs.cpSync(defaultUserData, portableUserData, { recursive: true });
+      } catch {}
+    }
+    app.setPath('userData', portableUserData);
+    app.setPath('sessionData', portableUserData);
+  }
+} catch {}
+
 const isDev = !app.isPackaged;
 function dataDir() { const d = path.join(app.getPath('userData'), 'data'); fs.mkdirSync(d, { recursive: true }); return d; }
 function binDir() {
@@ -252,6 +270,7 @@ function startServer() {
       MVS_BIN_DIR: binDir(),
       MVS_UPSTREAM_MSG: upstreamMsg || '',
       MVS_UPSTREAM_STATUS_FILE: upstreamStatusFile(),
+      MVS_SYSTEM_PROXY: systemProxyUrl() || '',
       MVS_UPSTREAM_LOG_FILES: [path.join(app.getPath('userData'), 'upstream-setup.log'), path.join(app.getPath('userData'), 'upstream.log')].join(path.delimiter),
     },
     stdio: 'ignore',

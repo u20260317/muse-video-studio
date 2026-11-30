@@ -123,7 +123,7 @@
       <h2 class="page-title">账号</h2>
       <p class="hint">账号在独立小窗里登录（菜单「上游 → ＋账号小窗：登录新账号」），每个账号互不影响，登录成功后自动同步到引擎账号池并自动轮换。下面是账号池现状：</p>
       <div class="row" style="margin:12px 0">
-        <button id="btnOpenPool" class="btn">打开账号池控制台</button>
+        <button id="btnOpenPool" class="btn dark">打开账号池控制台</button>
         <button id="btnRefreshPool" class="btn ghost">刷新</button>
       </div>
       <div id="poolList"></div>
@@ -131,24 +131,41 @@
 
     <section id="view-settings" class="view hidden">
       <h2 class="page-title">设置</h2>
-      <div class="settings-card">
-        <h4 style="margin-top:0">上游 muse2api（引擎已内置）</h4>
-        <p class="hint">muse2api 引擎<b>已经集成在这个软件里</b>，打开软件它就自己在后台启动，<b>不用你单独启动任何东西</b>。API Key 由软件自动生成并保存好，<b>不用申请、不用填</b>。</p>
-        <label>上游地址 <input id="setBase" type="text" placeholder="http://127.0.0.1:18610"></label>
-        <label>API Key <input id="setKey" type="password" placeholder="m2a_...（已自动生成，留空即可）"></label>
-        <label>成片输出文件夹（留空 = 默认数据目录，可填如 D:\短剧成片）<input id="setExportsDir" type="text" placeholder="默认：软件数据目录下的 exports"></label>
-        <p id="upstreamHint" class="hint" style="color:#b57e1e"></p>
-        <p id="upstreamStatus" class="hint" style="color:#2d664d"></p>
-        <div class="row">
-          <button id="btnSaveSettings" class="btn primary">保存</button>
-          <button id="btnTestUpstream" class="btn">测试连接</button>
-          <span id="settingsMsg" class="hint"></span>
+      <div class="settings-layout">
+        <div class="subnav">
+          <button class="subitem active" data-sub="general">🔧 通用</button>
+          <button class="subitem" data-sub="proxy">🌐 代理</button>
+          <button class="subitem" data-sub="engine">📜 引擎日志</button>
         </div>
-        <div class="row between" style="margin-top:16px">
-          <h4 style="margin:0">引擎日志（启动进度/报错都在这）</h4>
-          <button id="btnRefreshLog" class="btn small">刷新日志</button>
+        <div class="settings-main">
+          <div class="settings-card" data-subpanel="general">
+            <h4 style="margin-top:0">上游 muse2api（引擎已内置）</h4>
+            <p class="hint">muse2api 引擎<b>已经集成在这个软件里</b>，打开软件它就自己在后台启动，<b>不用你单独启动任何东西</b>。API Key 由软件自动生成并保存好，<b>不用申请、不用填</b>。全部数据都在程序目录的 <b>MuseVideoStudio-Data</b> 文件夹里，不占 C 盘。</p>
+            <label>上游地址 <input id="setBase" type="text" placeholder="http://127.0.0.1:18610"></label>
+            <label>API Key <input id="setKey" type="password" placeholder="m2a_...（已自动生成，留空即可）"></label>
+            <label>成片输出文件夹（留空 = 默认数据目录，可填如 D:\短剧成片）<input id="setExportsDir" type="text" placeholder="默认：数据目录下的 exports"></label>
+            <p id="upstreamHint" class="hint" style="color:#b57e1e"></p>
+            <p id="upstreamStatus" class="hint" style="color:#2d664d"></p>
+            <div class="row">
+              <button id="btnSaveSettings" class="btn primary">保存</button>
+              <button id="btnTestUpstream" class="btn">测试连接</button>
+              <span id="settingsMsg" class="hint"></span>
+            </div>
+          </div>
+          <div class="settings-card hidden" data-subpanel="proxy">
+            <h4 style="margin-top:0">代理池</h4>
+            <p class="hint">引擎访问 muse.ai 走代理。你电脑的系统代理（NekoRay/Clash 等本机代理）会被自动侦测，并自动绑到账号池的每个账号上。</p>
+            <div id="proxySysRow" class="proxy-sys"></div>
+            <div id="proxyAccList"></div>
+          </div>
+          <div class="settings-card hidden" data-subpanel="engine">
+            <div class="row between">
+              <h4 style="margin:0">引擎日志（启动进度/报错都在这）</h4>
+              <button id="btnRefreshLog" class="btn small">刷新日志</button>
+            </div>
+            <pre id="upstreamLog" class="outline" style="max-height:420px;margin-top:10px">（打开设置时自动加载）</pre>
+          </div>
         </div>
-        <pre id="upstreamLog" class="outline" style="max-height:260px">（打开设置时自动加载）</pre>
       </div>
     </section>
   </div>
