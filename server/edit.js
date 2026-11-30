@@ -30,6 +30,76 @@ function run(bin, args, timeoutMs) {
   });
 }
 
+/* ---------- 字幕适配：SRT → 带真实画布尺寸的 ASS，字号即真实像素，长行自动换行，杜绝溢出 ----------
+   教训（v0.12.0 实拍翻车）：直接用 subtitles 滤镜 + force_style 烧 SRT 时，libass 用默认
+   PlayRes 384x288 解释 FontSize，竖屏上被放大数倍，字幕撑爆画面且质检看不出来。 */
+function charWidthEm(ch) {
+  const cp = ch.codePointAt(0);
+  if (cp === 0x20) return 0.32;
+  if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
+      (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE4F) || (cp >= 0xFF00 && cp <= 0xFF60) ||
+      (cp >= 0xFFE0 && cp <= 0xFFE6) || (cp >= 0x3000 && cp <= 0x303F) || (cp >= 0x2000 && cp <= 0x206F)) return 1;
+  return 0.55;
+}
+function textWidthPx(text, fs) { let w = 0; for (const ch of String(text)) w += charWidthEm(ch) * fs; return w; }
+function wrapText(text, fs, maxW) {
+  const out = [];
+  for (const rawLine of String(text).split('\n')) {
+    let line = '';
+    for (const ch of rawLine) {
+      if (line && textWidthPx(line + ch, fs) > maxW && !'，。！？；：、）】」』'.includes(ch)) { out.push(line); line = ch; }
+      else line += ch;
+    }
+    if (line) out.push(line);
+  }
+  return out.length ? out : [''];
+}
+function assTime(sec) {
+  sec = Math.max(0, sec || 0);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, ss = Math.floor(sec % 60), cs = Math.round((sec - Math.floor(sec)) * 100);
+  return h + ':' + String(m).padStart(2, '0') + ':' + String(ss).padStart(2, '0') + '.' + String(cs).padStart(2, '0');
+}
+function parseSrt(content) {
+  const events = [];
+  const toSec = (t) => { const m = /(\d+):(\d+):(\d+)[,.](\d+)/.exec(t || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4]) / 1000 : 0; };
+  for (const b of String(content).replace(/\r\n/g, '\n').split(/\n\s*\n/)) {
+    const lines = b.split('\n').filter((x) => x.trim() !== '');
+    const ti = lines.findIndex((x) => x.includes('-->'));
+    if (ti < 0) continue;
+    const seg = lines[ti].split('-->');
+    const text = lines.slice(ti + 1).join('\n').trim();
+    if (text) events.push({ start: toSec(seg[0]), end: toSec(seg[1]), text });
+  }
+  return events;
+}
+// 返回 { ass, fontSize, maxLineRatio }：maxLineRatio = 换行后最长行宽 / 画宽，>1 即仍会溢出（质检据此报警）
+function buildAss(events, w, h, opts) {
+  opts = opts || {};
+  const align = opts.align || 2;
+  let fs = Math.round(opts.fontSize || 54);
+  fs = Math.max(28, Math.min(fs, Math.round(w * 0.072)));
+  const maxW = w * 0.92;
+  const outline = Math.max(2, Math.round(fs / 16));
+  const marginV = opts.marginV != null ? Math.round(opts.marginV) : Math.round(h * 0.055);
+  const marginLR = Math.round(w * 0.04);
+  let maxRatio = 0;
+  const dialogues = (events || []).map((ev) => {
+    const lines = wrapText(ev.text, fs, maxW);
+    for (const ln of lines) maxRatio = Math.max(maxRatio, textWidthPx(ln, fs) / w);
+    const txt = lines.map((ln) => ln.replace(/\\/g, '\\\\').replace(/\{/g, '\\{').replace(/\}/g, '\\}')).join('\\N');
+    return 'Dialogue: 0,' + assTime(ev.start) + ',' + assTime(ev.end) + ',Default,,0,0,0,,' + txt;
+  });
+  const ass = [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: ' + w, 'PlayResY: ' + h, 'WrapStyle: 0', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Default,Microsoft YaHei,' + fs + ',&H00FFFFFF,&H0000FFFF,&H80000000,&H64000000,1,0,0,0,100,100,0,0,1,' + outline + ',0,' + align + ',' + marginLR + ',' + marginLR + ',' + marginV + ',1',
+    '', '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ].concat(dialogues, ['']).join('\n');
+  return { ass, fontSize: fs, maxLineRatio: Math.round(maxRatio * 100) / 100 };
+}
+
 async function probe(file) {
   const { stdout } = await run(FFPROBE, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file], 30000);
   const info = JSON.parse(stdout);
@@ -88,20 +158,20 @@ async function makeEndCard(text, aspect, workDir, editCfg) {
   const { w, h } = canvas(aspect);
   const fps = (editCfg && editCfg.fps) || 30;
   const dur = 2.5;
-  const srtPath = path.join(workDir, 'endcard.srt');
-  fs.writeFileSync(srtPath, '1\n' + srtTime(0.1) + ' --> ' + srtTime(dur - 0.1) + '\n' + String(text).replace(/\n/g, ' ') + '\n', 'utf8');
-  const esc = srtPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-  const style = "FontSize=76,Bold=1,PrimaryColour=&HFFFFFF,Alignment=5,BorderStyle=1,Outline=2,OutlineColour=&H80000000";
+  const built = buildAss([{ start: 0.1, end: dur - 0.1, text: String(text).replace(/\n/g, ' ') }], w, h, { align: 5, fontSize: Math.round(w * 0.07), marginV: 0 });
+  const assPath = path.join(workDir, 'endcard.ass');
+  fs.writeFileSync(assPath, built.ass, 'utf8');
+  const esc = assPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
   const out = path.join(workDir, 'seg_end.mp4');
   await run(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'color=c=0x201409:s=' + w + 'x' + h + ':r=' + fps + ':d=' + dur,
     '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
-    '-vf', "subtitles='" + esc + "':force_style='" + style + "',format=yuv420p",
+    '-vf', "subtitles='" + esc + "',format=yuv420p",
     '-t', String(dur), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-shortest', out]);
   return { file: out, duration: dur };
 }
 
 /* 成片质检：黑屏/静音/无音轨快速扫描（ffmpeg blackdetect + silencedetect），坏片提前标出来 */
-async function qcCheck(filePath, duration, hasAudio) {
+async function qcCheck(filePath, duration, hasAudio, extra) {
   const qc = { ok: true, warnings: [], blackSec: 0, silenceSec: 0 };
   if (hasAudio === false) { qc.ok = false; qc.warnings.push('无音轨'); }
   try {
@@ -110,12 +180,41 @@ async function qcCheck(filePath, duration, hasAudio) {
     for (const m of String(stderr).matchAll(/black_duration:([\d.]+)/g)) black += parseFloat(m[1]);
     let sil = 0;
     for (const m of String(stderr).matchAll(/silence_duration: ([\d.]+)/g)) sil += parseFloat(m[1]);
+    // 片尾落版段本身是深色底 + 静音，质检时要扣除，否则短片会被误报黑屏/静音
+    if (extra && extra.endCardSec) {
+      black = Math.max(0, black - extra.endCardSec);
+      sil = Math.max(0, sil - extra.endCardSec);
+    }
     qc.blackSec = Math.round(black * 10) / 10;
     qc.silenceSec = Math.round(sil * 10) / 10;
     const dur = duration || 0;
     if (dur > 0 && black > Math.max(2, dur * 0.25)) { qc.ok = false; qc.warnings.push('黑屏约 ' + qc.blackSec + 's'); }
     if (dur > 0 && hasAudio !== false && sil > dur * 0.6) { qc.ok = false; qc.warnings.push('静音约 ' + qc.silenceSec + 's（疑似无有效声音）'); }
   } catch { qc.warnings.push('质检未跑完'); }
+  // 时长偏差：拼接/转场后时长与镜头总时长对不上，说明有片段丢失或重复
+  if (extra && extra.expectedDur && duration) {
+    qc.expectedDur = Math.round(extra.expectedDur * 10) / 10;
+    if (Math.abs(duration - extra.expectedDur) > Math.max(2, extra.expectedDur * 0.12)) {
+      qc.ok = false;
+      qc.warnings.push('时长偏差过大：预期约 ' + qc.expectedDur + 's，实际 ' + (Math.round(duration * 10) / 10) + 's');
+    }
+  }
+  // 字幕适配：烧录前已按真实像素适配，换行后仍超画宽才报警
+  if (extra && extra.subFit) {
+    qc.subtitle = extra.subFit;
+    if (extra.subFit.maxLineRatio > 1) { qc.ok = false; qc.warnings.push('字幕行宽超出画面（' + Math.round(extra.subFit.maxLineRatio * 100) + '%），可能被裁切'); }
+  }
+  // 平均音量：有音轨但整体近乎无声（silencedetect 只看连续静音段，补一个全局量）
+  if (hasAudio) {
+    try {
+      const { stderr } = await run(FFMPEG, ['-i', filePath, '-af', 'volumedetect', '-f', 'null', '-'], 10 * 60 * 1000);
+      const mm = /mean_volume:\s*(-?[\d.]+) dB/.exec(String(stderr || ''));
+      if (mm) {
+        qc.meanVolume = parseFloat(mm[1]);
+        if (qc.meanVolume < -50) { qc.ok = false; qc.warnings.push('音轨平均音量过低（' + qc.meanVolume + ' dB），近乎无声'); }
+      }
+    } catch {}
+  }
   return qc;
 }
 
@@ -192,11 +291,19 @@ async function exportProject(project, editCfg) {
 
     const filters = [];
     let vLabel = '0:v';
+    let subFit = null;
     if (n) {
-      const esc = srtPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+      const jinfo = await probe(joined).catch(() => null);
+      const jw = (jinfo && jinfo.width) || canvas(project.aspect).w;
+      const jh = (jinfo && jinfo.height) || canvas(project.aspect).h;
       const size = (plan && plan.subtitle && plan.subtitle.fontSize) || editCfg.subtitleFontSize || 54;
-      const marginV = (plan && plan.subtitle && plan.subtitle.marginV) || editCfg.subtitleMarginV || 60;
-      filters.push(`[0:v]subtitles='${esc}':force_style='FontSize=${size},PrimaryColour=&HFFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=${marginV}'[vsub]`);
+      const marginV = (plan && plan.subtitle && plan.subtitle.marginV) || editCfg.subtitleMarginV || Math.round(jh * 0.055);
+      const built = buildAss(parseSrt(srtContent), jw, jh, { fontSize: size, marginV });
+      const assPath = path.join(workDir, 'subs.ass');
+      fs.writeFileSync(assPath, built.ass, 'utf8');
+      subFit = { fontSize: built.fontSize, maxLineRatio: built.maxLineRatio };
+      const esc = assPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+      filters.push(`[0:v]subtitles='${esc}'[vsub]`);
       vLabel = '[vsub]';
     }
     let aLabel = '0:a';
@@ -257,7 +364,8 @@ async function exportProject(project, editCfg) {
         await run(FFMPEG, ['-y', '-ss', String(offset), '-i', outPath, '-frames:v', '1', '-q:v', '3', path.join(store.exportsDir(), coverName)], 60000);
       } catch { coverName = null; }
     }
-    const qc = await qcCheck(outPath, info.duration, info.hasAudio);
+    const expectedDur = segs.reduce((a, sg) => a + (sg.duration || 0), 0) - (useXfade ? TD * (segs.length - 1) : 0);
+    const qc = await qcCheck(outPath, info.duration, info.hasAudio, { expectedDur, subFit, endCardSec: (plan && plan.endCard) ? 2.5 : 0 });
     return { file: outName, srtFile: srtName, coverFile: coverName, duration: info.duration, shotsUsed: shots.length, qc };
   } finally {
     try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
@@ -359,7 +467,11 @@ async function exportTool(rec, tool, params) {
     if (!font) throw new Error('这台机器上没找到可用字体文件');
     const escText = text.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'").replace(/%/g, '\\%');
     const escFont = font.replace(/:/g, '\\:');
-    const vf = "drawtext=fontfile='" + escFont + "':text='" + escText + "':fontcolor=#ffd968:fontsize=76:borderw=3:bordercolor=black@0.7:box=1:boxcolor=black@0.42:boxborderw=26:x=(w-tw)/2:y=h-th-120";
+    const cinfo = await probe(coverSrc || tmpFrame).catch(() => null);
+    let coverFs = 76;
+    const coverW = (cinfo && cinfo.width) || 1080;
+    while (coverFs > 28 && textWidthPx(text, coverFs) > coverW * 0.92) coverFs -= 4;
+    const vf = "drawtext=fontfile='" + escFont + "':text='" + escText + "':fontcolor=#ffd968:fontsize=" + coverFs + ":borderw=3:bordercolor=black@0.7:box=1:boxcolor=black@0.42:boxborderw=26:x=(w-tw)/2:y=h-th-120";
     const out = base + '_bigtitle.jpg';
     await run(FFMPEG, ['-y', '-i', coverSrc || tmpFrame, '-vf', vf, '-frames:v', '1', '-q:v', '3', path.join(store.exportsDir(), out)], 60000);
     if (!coverSrc) { try { fs.unlinkSync(tmpFrame); } catch {} }
@@ -410,4 +522,4 @@ async function checkFfmpeg() {
   }
 }
 
-module.exports = { exportProject, exportTool, checkFfmpeg, probe , extractFrame };
+module.exports = { _subs: { parseSrt, buildAss, textWidthPx, wrapText }, exportProject, exportTool, checkFfmpeg, probe , extractFrame };
