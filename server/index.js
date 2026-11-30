@@ -107,6 +107,10 @@ async function handleApi(req, res, parts) {
       exportsDir: store.exportsDir(),
     });
   }
+  if (a === 'pool-accounts' && req.method === 'GET') {
+    try { return send(res, 200, { accounts: await upstream.poolAccounts() }); }
+    catch (e) { return send(res, 502, { error: '读取账号池失败：' + String(e.message || e) }); }
+  }
   if (a === 'upstream-log' && req.method === 'GET') {
     const files = (process.env.MVS_UPSTREAM_LOG_FILES || '').split(path.delimiter).filter(Boolean);
     const text = files.map((f) => '===== ' + path.basename(f) + ' =====\n' + tailLines(f, 80)).join('\n');

@@ -106,4 +106,17 @@ async function chat(messages, timeoutMs) {
   return content;
 }
 
-module.exports = { health, createVideo, pollVideo, createImageTask, pollImageTask, downloadMedia, cfg, chat };
+async function poolAccounts() {
+  const data = await req('GET', '/admin/accounts', null, 15000);
+  const arr = Array.isArray(data) ? data : ((data && data.accounts) || []);
+  return arr.map((a) => ({
+    id: a.id,
+    label: a.label || '',
+    enabled: a.enabled !== false,
+    proxy: a.proxy ? (a.proxy.server || null) : null,
+    expires_at: a.expires_at || null,
+    cookie_count: a.cookie_count ?? (a.cookies_exp ? Object.keys(a.cookies_exp).length : null),
+  }));
+}
+
+module.exports = { health, createVideo, pollVideo, createImageTask, pollImageTask, downloadMedia, cfg, chat, poolAccounts };

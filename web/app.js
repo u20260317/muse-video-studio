@@ -149,41 +149,50 @@ function render() {
     sub.className = 'sub';
     sub.textContent = `${p.aspect} · ${p.shots.length} 个镜头 · 已完成 ${done}`;
     li.appendChild(sub);
-    li.onclick = () => { currentId = p.id; render(); };
+    li.onclick = () => { currentId = p.id; showView('studio'); render(); };
     pl.appendChild(li);
   }
-  // 导出列表
-  const el = $('exportList');
-  el.innerHTML = '';
+  // 成片库（卡片网格）
+  const grid = $('exportGrid');
+  grid.innerHTML = '';
+  const nec = $('navExportCount');
+  if (nec) { nec.textContent = state.exports.length; nec.classList.toggle('hidden', !state.exports.length); }
+  const ee = $('exportEmpty');
+  if (ee) ee.classList.toggle('hidden', state.exports.length > 0);
+  const edh2 = $('exportsDirHint');
+  if (edh2 && state.exportsDir) edh2.textContent = '📁 输出文件夹：' + state.exportsDir;
   for (const ex of state.exports) {
-    const li = document.createElement('li');
+    const card = document.createElement('div');
+    card.className = 'export-card';
     if (ex.coverFile) {
       const img = document.createElement('img');
       img.className = 'cover'; img.src = '/exports/' + ex.coverFile; img.alt = '封面';
-      li.appendChild(img);
+      card.appendChild(img);
     }
     const a = document.createElement('a');
-    a.href = '/exports/' + ex.file; a.target = '_blank'; a.textContent = '⬇ ' + (ex.projectTitle || '成片');
-    li.appendChild(a);
-    const sub = document.createElement('span');
+    a.href = '/exports/' + ex.file; a.target = '_blank'; a.className = 'export-title';
+    a.textContent = '⬇ ' + (ex.projectTitle || '成片');
+    card.appendChild(a);
+    const sub = document.createElement('div');
     sub.className = 'sub';
     sub.textContent = `${new Date(ex.createdAt).toLocaleString()} · ${ex.shotsUsed} 镜头 · ${ex.duration ? ex.duration.toFixed(1) + 's' : ''}`;
-    li.appendChild(sub);
+    card.appendChild(sub);
+    const links = document.createElement('div');
+    links.className = 'row';
     if (ex.srtFile) {
       const sa = document.createElement('a');
-      sa.href = '/exports/' + ex.srtFile; sa.target = '_blank'; sa.textContent = '字幕 SRT';
-      sa.style.marginLeft = '8px'; sa.style.fontSize = '12px';
-      li.appendChild(sa);
+      sa.href = '/exports/' + ex.srtFile; sa.target = '_blank'; sa.textContent = '字幕 SRT'; sa.className = 'mini-link';
+      links.appendChild(sa);
     }
     if (ex.coverFile) {
       const ca = document.createElement('a');
-      ca.href = '/exports/' + ex.coverFile; ca.target = '_blank'; ca.textContent = '封面图';
-      ca.style.marginLeft = '8px'; ca.style.fontSize = '12px';
-      li.appendChild(ca);
+      ca.href = '/exports/' + ex.coverFile; ca.target = '_blank'; ca.textContent = '封面图'; ca.className = 'mini-link';
+      links.appendChild(ca);
     }
+    if (links.children.length) card.appendChild(links);
     if (/\.mp4$/i.test(ex.file)) {
       const tools = document.createElement('div');
-      tools.className = 'row'; tools.style.marginTop = '4px';
+      tools.className = 'row wrap'; tools.style.marginTop = '6px';
       for (const [tool, label] of [['thumbnail', '截封面'], ['loudnorm', '响度标准化'], ['compress', '压缩版'], ['grade-film', '调色·胶片'], ['grade-teal', '调色·青橙'], ['grade-vivid', '调色·鲜活'], ['grade-threat', '调色·悬疑'], ['grade-kodak', '调色·怀旧']]) {
         const b = document.createElement('button');
         b.className = 'btn small ghost'; b.textContent = label;
@@ -198,9 +207,9 @@ function render() {
         };
         tools.appendChild(b);
       }
-      li.appendChild(tools);
+      card.appendChild(tools);
     }
-    el.appendChild(li);
+    grid.appendChild(card);
   }
 
   const p = currentProject();
@@ -326,27 +335,35 @@ function shotEl(p, s, i) {
 }
 
 // 事件绑定
-$('btnSidebar').onclick = () => {
+function toggleSidebar() {
   document.body.classList.toggle('sidebar-hidden');
   try { localStorage.setItem('mvs-sidebar', document.body.classList.contains('sidebar-hidden') ? 'hidden' : 'shown'); } catch {}
-};
+}
+$('btnSidebar').onclick = toggleSidebar;
+$('btnSidebarFloat').onclick = toggleSidebar;
 try { if (localStorage.getItem('mvs-sidebar') === 'hidden') document.body.classList.add('sidebar-hidden'); } catch {}
+
+// 视图切换（创作台 / 成片库 / 账号 / 设置）
+let currentView = 'studio';
+function showView(v) {
+  currentView = v;
+  for (const name of ['studio', 'library', 'accounts', 'settings']) {
+    const el = $('view-' + name);
+    if (el) el.classList.toggle('hidden', name !== v);
+  }
+  document.querySelectorAll('.navitem').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
+  if (v === 'accounts') loadPoolAccounts();
+  if (v === 'settings') refreshUpstreamLog();
+}
+document.querySelectorAll('.navitem').forEach((b) => { b.onclick = () => showView(b.dataset.view); });
+showView('studio');
 
 function openSettings() {
   if (state) $('setBase').value = state.settings.upstreamBaseUrl || '';
   if (state) $('setExportsDir').value = state.settings.exportsDir || '';
-  $('settingsPanel').classList.remove('hidden');
-  $('settingsBackdrop').classList.remove('hidden');
-  refreshUpstreamLog();
+  showView('settings');
 }
-function closeSettings() {
-  $('settingsPanel').classList.add('hidden');
-  $('settingsBackdrop').classList.add('hidden');
-}
-$('btnSettings').onclick = openSettings;
-$('btnCloseSettings').onclick = closeSettings;
-$('settingsBackdrop').onclick = closeSettings;
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettings(); });
+function closeSettings() { showView('studio'); }
 async function refreshUpstreamLog() {
   const el = $('upstreamLog');
   if (!el) return;
@@ -354,24 +371,67 @@ async function refreshUpstreamLog() {
   catch (e) { el.textContent = '读取日志失败：' + e.message; }
 }
 $('btnRefreshLog').onclick = refreshUpstreamLog;
-(function makeSettingsDraggable() {
-  const modal = $('settingsPanel');
-  const handle = $('settingsDrag');
-  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
-  handle.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button')) return;
-    dragging = true; sx = e.clientX; sy = e.clientY;
-    const r = modal.getBoundingClientRect(); ox = r.left; oy = r.top;
-    modal.style.left = ox + 'px'; modal.style.top = oy + 'px'; modal.style.transform = 'none';
-    try { handle.setPointerCapture(e.pointerId); } catch {}
-  });
-  handle.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    modal.style.left = (ox + e.clientX - sx) + 'px';
-    modal.style.top = (oy + e.clientY - sy) + 'px';
-  });
-  handle.addEventListener('pointerup', () => { dragging = false; });
-})();
+
+// 账号池（经平台转发引擎 /admin/accounts）
+async function loadPoolAccounts() {
+  const box = $('poolList');
+  if (!box) return;
+  box.innerHTML = '<p class="hint">加载中…</p>';
+  try {
+    const r = await api('GET', '/api/pool-accounts');
+    const accs = r.accounts || [];
+    const badge = $('navAccCount');
+    if (badge) { badge.textContent = accs.length; badge.classList.toggle('hidden', !accs.length); }
+    if (!accs.length) {
+      box.innerHTML = '<div class="empty">账号池还是空的，用菜单「上游 → ＋账号小窗：登录新账号」登录一个小号，登录成功会自动同步进来</div>';
+      return;
+    }
+    box.innerHTML = '';
+    for (const a of accs) {
+      const card = document.createElement('div');
+      card.className = 'account-card';
+      const av = document.createElement('div');
+      av.className = 'acc-avatar'; av.textContent = '👤';
+      card.appendChild(av);
+      const main = document.createElement('div');
+      main.className = 'acc-main';
+      const nameRow = document.createElement('div');
+      nameRow.className = 'row';
+      const nm = document.createElement('span');
+      nm.className = 'acc-name'; nm.textContent = a.label || '未命名账号';
+      nameRow.appendChild(nm);
+      const chip = document.createElement('span');
+      chip.className = 'badge ' + (a.enabled ? 'done' : 'failed');
+      chip.textContent = a.enabled ? '可用' : '已停用';
+      nameRow.appendChild(chip);
+      main.appendChild(nameRow);
+      const tiles = document.createElement('div');
+      tiles.className = 'acc-tiles';
+      const t1 = document.createElement('div');
+      t1.className = 'acc-tile';
+      t1.innerHTML = '<div class="acc-tile-k">代理</div>';
+      const v1 = document.createElement('div');
+      v1.className = 'acc-tile-v'; v1.textContent = a.proxy || '直连（无代理）';
+      t1.appendChild(v1);
+      const t2 = document.createElement('div');
+      t2.className = 'acc-tile';
+      t2.innerHTML = '<div class="acc-tile-k">会话到期</div>';
+      const v2 = document.createElement('div');
+      v2.className = 'acc-tile-v';
+      v2.textContent = a.expires_at ? new Date(a.expires_at * 1000).toLocaleString() : '—';
+      t2.appendChild(v2);
+      tiles.appendChild(t1); tiles.appendChild(t2);
+      main.appendChild(tiles);
+      card.appendChild(main);
+      box.appendChild(card);
+    }
+  } catch (e) {
+    box.innerHTML = '<p class="hint">读取账号池失败：' + e.message + '（引擎未连通时读不到）</p>';
+  }
+}
+$('btnRefreshPool').onclick = loadPoolAccounts;
+$('btnOpenPool').onclick = () => window.open(((state && state.settings.upstreamBaseUrl) || 'http://127.0.0.1:18610') + '/admin', '_blank');
+
 $('btnSaveSettings').onclick = async () => {
   try {
     await api('POST', '/api/settings', { upstreamBaseUrl: $('setBase').value, upstreamApiKey: $('setKey').value, exportsDir: $('setExportsDir').value.trim() });
