@@ -26,6 +26,7 @@ const upstream = require('./upstream');
 const queue = require('./queue');
 const edit = require('./edit');
 const agents = require('./agents');
+const batch = require('./batch');
 
 const ROOT = path.join(__dirname, '..');
 const WEB_DIR = path.join(ROOT, 'web');
@@ -101,7 +102,7 @@ async function handleApi(req, res, parts) {
     const { upstreamApiKey, ...safeSettings } = db.settings;
     return send(res, 200, {
       settings: { ...safeSettings, upstreamApiKeySet: !!upstreamApiKey },
-      projects: db.projects, exports: db.exports, env,
+      projects: db.projects, exports: db.exports, batches: db.batches || [], env,
       upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
       upstreamStatus: readUpstreamStatus(),
       exportsDir: store.exportsDir(),
@@ -125,12 +126,76 @@ async function handleApi(req, res, parts) {
     if (typeof body.upstreamBaseUrl === 'string' && body.upstreamBaseUrl.trim()) db.settings.upstreamBaseUrl = body.upstreamBaseUrl.trim();
     if (typeof body.upstreamApiKey === 'string' && body.upstreamApiKey.trim()) db.settings.upstreamApiKey = body.upstreamApiKey.trim();
     if (typeof body.exportsDir === 'string') db.settings.exportsDir = body.exportsDir.trim().slice(0, 300);
+    if (body.agentPrompts && typeof body.agentPrompts === 'object') {
+      const keys = ['screenwriter', 'art', 'storyboard', 'reviewer', 'polisher', 'editor'];
+      const cur = { ...(db.settings.agentPrompts || {}) };
+      for (const k of keys) {
+        if (typeof body.agentPrompts[k] === 'string') {
+          const v = body.agentPrompts[k].slice(0, 12000);
+          if (v.trim()) cur[k] = v; else delete cur[k];
+        }
+      }
+      db.settings.agentPrompts = cur;
+    }
     store.save();
     return send(res, 200, { ok: true });
   }
 
   if (a === 'library' && req.method === 'GET') {
     return send(res, 200, agents.loadLibrary());
+  }
+  if (a === 'agent-defaults' && req.method === 'GET') {
+    return send(res, 200, {
+      agents: agents.AGENT_DEFS.map((x) => ({ key: x.key, name: x.name, desc: x.desc, def: x.def })),
+      overrides: (db.settings.agentPrompts || {}),
+    });
+  }
+  if (a === 'library' && b === 'custom' && req.method === 'POST') {
+    const body = await readJson(req);
+    const cats = ['skills', 'prompts', 'roles', 'moves', 'negatives', 'ffmpegSkills', 'modelSkills', 'colorSkills', 'transitions', 'titles', 'subtitleStyles'];
+    if (!cats.includes(body.cat)) return send(res, 400, { error: '分类不对' });
+    if (!body.item || !String(body.item.name || '').trim()) return send(res, 400, { error: '条目要有名称' });
+    const id = store.uid('lib');
+    db.libraryCustom = db.libraryCustom || [];
+    db.libraryCustom.push({ id, cat: body.cat, item: body.item });
+    store.save();
+    return send(res, 200, { ok: true, id });
+  }
+  if (a === 'library' && b === 'custom' && c && req.method === 'PUT') {
+    const body = await readJson(req);
+    const rec = (db.libraryCustom || []).find((x) => x.id === c);
+    if (!rec) return send(res, 404, { error: '条目不存在' });
+    if (body.item && String(body.item.name || '').trim()) rec.item = body.item;
+    store.save();
+    return send(res, 200, { ok: true });
+  }
+  if (a === 'library' && b === 'custom' && c && req.method === 'DELETE') {
+    db.libraryCustom = (db.libraryCustom || []).filter((x) => x.id !== c);
+    store.save();
+    return send(res, 200, { ok: true });
+  }
+  if (a === 'batch' && req.method === 'POST' && !b) {
+    const body = await readJson(req);
+    const lines = (Array.isArray(body.lines) ? body.lines : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 50);
+    if (!lines.length) return send(res, 400, { error: '先粘贴主题，一行一个' });
+    const rec = {
+      id: store.uid('batch'), createdAt: Date.now(), status: 'running',
+      skillId: body.skillId || null, aspect: ['9:16', '16:9', '1:1'].includes(body.aspect) ? body.aspect : '9:16',
+      items: lines.map((t) => ({ id: store.uid('bit'), title: t.slice(0, 200), status: 'pending', projectId: null, exportFile: null, error: null })),
+    };
+    db.batches = db.batches || [];
+    db.batches.unshift(rec);
+    db.batches = db.batches.slice(0, 20);
+    store.save();
+    batch.start(rec.id);
+    return send(res, 200, { ok: true, batch: rec });
+  }
+  if (a === 'batch' && b && c === 'cancel' && req.method === 'POST') {
+    const rec = (db.batches || []).find((x) => x.id === b);
+    if (!rec) return send(res, 404, { error: '批次不存在' });
+    rec.status = 'cancelled';
+    store.save();
+    return send(res, 200, { ok: true });
   }
   if (a === 'agents' && b === 'polish' && req.method === 'POST') {
     const body = await readJson(req);

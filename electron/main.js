@@ -238,6 +238,8 @@ async function startUpstreamInBackground(py, key) {
     windowsHide: true,
   });
   for (let i = 1; i <= 6; i++) setTimeout(() => backfillAccountProxies(), i * 5000);
+  setTimeout(() => dedupePoolAccounts(), 20000);
+  setTimeout(() => dedupePoolAccounts(), 90000);
   upstreamProc.on('exit', (code) => setUpstreamStatus('exited', '引擎进程已退出（code ' + code + '），点「刷新日志」看引擎日志定位。'));
   if (process.platform === 'win32' && !chromiumPath) {
     setUpstreamStatus('started', '引擎已启动，但没在常见位置找到 Chrome/Chromium/Edge，生成时会报「Chromium 启动失败」。用菜单「上游 → 选择浏览器程序」指定你平时用的浏览器 exe 即可。');
@@ -426,6 +428,21 @@ function engineRequest(method, pathname, body) {
 
 // 本机代理（如 NekoRay/Clash 在 127.0.0.1）是访问 muse.ai 的唯一通道时，
 // 账号池里的账号必须带上这个代理，否则引擎浏览器直连 muse.ai 永远连不上。
+// 账号池去重：同名账号只留会话最新的一条，其余删掉（历史版本同步会攒出同名重复）
+async function dedupePoolAccounts() {
+  try {
+    const r = await engineRequest('GET', '/admin/accounts');
+    const pool = r.json ? (Array.isArray(r.json) ? r.json : (r.json.accounts || [])) : [];
+    const byLabel = new Map();
+    for (const a of pool) { if (!byLabel.has(a.label)) byLabel.set(a.label, []); byLabel.get(a.label).push(a); }
+    for (const arr of byLabel.values()) {
+      if (arr.length < 2) continue;
+      arr.sort((x, y) => (y.expires_at || 0) - (x.expires_at || 0));
+      for (const dup of arr.slice(1)) { try { await engineRequest('DELETE', '/admin/accounts/' + dup.id); } catch {} }
+    }
+  } catch {}
+}
+
 async function backfillAccountProxies() {
   const proxyUrl = systemProxyUrl();
   if (!proxyUrl || !upstreamKey) return;
@@ -472,7 +489,24 @@ async function syncAccountToPool(acc, opts) {
     }
     const header = cookies.map((c) => c.name + '=' + c.value).join('; ');
     const proxyUrl = systemProxyUrl();
-    const r = await postToEngine('/admin/accounts', { label: acc.label, cookie_header: header, ...(proxyUrl ? { proxy: { server: proxyUrl } } : {}) });
+    // upsert：同名账号已在池里就更新它的 cookie（引擎有专门的更新接口），不再新增——
+    // 否则每次会话刷新都会多出一个同名账号，轮换时还会轮到旧会话。
+    let r = null;
+    try {
+      const listR = await engineRequest('GET', '/admin/accounts');
+      const pool = listR.json ? (Array.isArray(listR.json) ? listR.json : (listR.json.accounts || [])) : [];
+      const same = pool.filter((a) => a.label === acc.label);
+      if (same.length) {
+        const keep = same[0];
+        const up = await engineRequest('POST', '/admin/accounts/' + keep.id + '/cookies', { cookie_header: header });
+        r = { status: up.status, json: up.json || { ok: true } };
+        if (proxyUrl && !(keep.proxy && keep.proxy.server)) {
+          try { await engineRequest('PATCH', '/admin/accounts/' + keep.id, { proxy: { server: proxyUrl } }); } catch {}
+        }
+        for (const dup of same.slice(1)) { try { await engineRequest('DELETE', '/admin/accounts/' + dup.id); } catch {} }
+      }
+    } catch {}
+    if (!r) r = await postToEngine('/admin/accounts', { label: acc.label, cookie_header: header, ...(proxyUrl ? { proxy: { server: proxyUrl } } : {}) });
     backfillAccountProxies();
     if (r.status === 200 && r.json) {
       const list = loadAccounts();
@@ -505,6 +539,11 @@ function addAccountWindow() {
 async function removeAccountWindow(acc) {
   const w = accountWindows.get(acc.id);
   if (w && !w.isDestroyed()) w.close();
+  try {
+    const r = await engineRequest('GET', '/admin/accounts');
+    const pool = r.json ? (Array.isArray(r.json) ? r.json : (r.json.accounts || [])) : [];
+    for (const a of pool.filter((x) => x.label === acc.label)) { try { await engineRequest('DELETE', '/admin/accounts/' + a.id); } catch {} }
+  } catch {}
   try { await session.fromPartition(accountPartition(acc.id)).clearStorageData(); } catch {}
   saveAccounts(loadAccounts().filter((a) => a.id !== acc.id));
   buildMenu();

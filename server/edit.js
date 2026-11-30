@@ -191,6 +191,7 @@ async function exportTool(rec, tool) {
     let vf = null;
     try {
       const grades = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'library', 'color-skills.json'), 'utf8'));
+      for (const cst of (store.load().libraryCustom || []).filter((x) => x.cat === 'colorSkills')) grades.push({ ...cst.item, id: cst.id });
       const g = grades.find((x) => x.id === id);
       if (g) vf = g.vf;
     } catch {}

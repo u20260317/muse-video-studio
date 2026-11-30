@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Muse Video Studio · AI 短剧创作台</title>
+<title>Muse Video Studio · AI 视频创作台</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,13 +14,14 @@
       <span class="brand-mark">👑</span>
       <div class="brand-text">
         <div class="brand-name">Muse Video Studio</div>
-        <div class="brand-sub">AI 短剧创作台</div>
+        <div class="brand-sub">AI 视频创作台</div>
       </div>
       <button id="btnSidebar" class="btn ghost small" title="收起导航">☰</button>
     </div>
     <nav class="navlist">
       <button class="navitem" data-view="studio">🎬 创作台</button>
       <button class="navitem" data-view="library">🎞 成片库 <span id="navExportCount" class="navbadge hidden"></span></button>
+      <button class="navitem" data-view="batch">📦 批量生产</button>
       <button class="navitem" data-view="accounts">👥 账号 <span id="navAccCount" class="navbadge hidden"></span></button>
       <button class="navitem" data-view="settings">⚙ 设置</button>
     </nav>
@@ -108,6 +109,13 @@
           <div id="titleLib"></div>
           <h4 style="margin-top:14px">💬 字幕样式库（force_style 预设）</h4>
           <div id="subStyleLib"></div>
+          <h4 style="margin-top:14px">⭐ 我的自定义（自己加的条目，和内置一样能用）</h4>
+          <div id="customLibList"></div>
+          <div class="row" style="margin-top:8px">
+            <select id="customCat"></select>
+            <button id="btnCustomAdd" class="btn small primary">＋ 添加条目</button>
+          </div>
+          <div id="customForm" class="hidden" style="margin-top:10px"></div>
         </div>
       </div>
     </section>
@@ -117,6 +125,27 @@
       <p class="hint" id="exportsDirHint"></p>
       <div id="exportGrid" class="export-grid"></div>
       <div id="exportEmpty" class="empty hidden">还没有成片，先去创作台做一条吧</div>
+    </section>
+
+    <section id="view-batch" class="view hidden">
+      <h2 class="page-title">批量生产</h2>
+      <p class="hint">一行一个主题，流水线逐条自动跑完：建项目 → 编剧/美术/分镜 → 生成全部镜头 → 剪辑方案 → 成片。适合祝福视频日更批量出片，发抖音和海外平台都行。引擎全局串行，一条约几分钟到十几分钟，挂着让它自己跑完就行。</p>
+      <div class="card">
+        <label>主题列表（一行一个）
+          <textarea id="batchLines" rows="8" placeholder="给妈妈的生日祝福，金色蛋糕，温馨&#10;春节祝福，阖家团圆&#10;早安问候，日出花开"></textarea>
+        </label>
+        <div class="row">
+          <select id="batchSkill"></select>
+          <select id="batchAspect">
+            <option value="9:16">9:16 竖屏（抖音/Shorts/TikTok）</option>
+            <option value="16:9">16:9 横屏</option>
+            <option value="1:1">1:1 方形</option>
+          </select>
+          <button id="btnStartBatch" class="btn primary">开始批量生产</button>
+        </div>
+        <p class="hint">成片自动进成片库。批量跑的时候也能同时在创作台手动做片，队列会自动排队。</p>
+      </div>
+      <div id="batchList" style="margin-top:14px"></div>
     </section>
 
     <section id="view-accounts" class="view hidden">
@@ -136,6 +165,7 @@
           <button class="subitem active" data-sub="general">🔧 通用</button>
           <button class="subitem" data-sub="proxy">🌐 代理</button>
           <button class="subitem" data-sub="engine">📜 引擎日志</button>
+          <button class="subitem" data-sub="agents">🤖 Agent 提示词</button>
         </div>
         <div class="settings-main">
           <div class="settings-card" data-subpanel="general">
@@ -157,6 +187,15 @@
             <p class="hint">引擎访问 muse.ai 走代理。你电脑的系统代理（NekoRay/Clash 等本机代理）会被自动侦测，并自动绑到账号池的每个账号上。</p>
             <div id="proxySysRow" class="proxy-sys"></div>
             <div id="proxyAccList"></div>
+          </div>
+          <div class="settings-card hidden" data-subpanel="agents">
+            <h4 style="margin-top:0">Agent 系统提示词</h4>
+            <p class="hint">流水线里每个 Agent 的系统提示词。默认是内置的顶级通用版，<b>留空就用默认</b>；想改点「载入默认版编辑」，改完保存立即生效；清空并保存 = 恢复默认。</p>
+            <div id="agentPromptList"></div>
+            <div class="row" style="margin-top:10px">
+              <button id="btnSaveAgentPrompts" class="btn primary">保存全部</button>
+              <span id="agentPromptMsg" class="hint"></span>
+            </div>
           </div>
           <div class="settings-card hidden" data-subpanel="engine">
             <div class="row between">

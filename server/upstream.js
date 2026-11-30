@@ -100,10 +100,24 @@ async function downloadMedia(url, destPath) {
 
 // 对话补全：POST /v1/chat/completions {model:"muse-spark"}，多智能体流水线用
 async function chat(messages, timeoutMs) {
-  const json = await req('POST', '/v1/chat/completions', { model: 'muse-spark', messages, stream: false }, timeoutMs || 180000);
-  const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-  if (!content) throw new Error('上游对话没有返回内容：' + JSON.stringify(json).slice(0, 200));
-  return content;
+  // 引擎侧对话与生成共用浏览器且串行，首轮还要开页+验会话，经代理时更慢：
+  // 给足时间（请求体 timeout 告诉引擎别先掐），平台侧超时后自动重试一次（页面已热，通常秒过）。
+  const body = { model: 'muse-spark', messages, stream: false, timeout: 900 };
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const json = await req('POST', '/v1/chat/completions', body, timeoutMs || 300000);
+      const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+      if (!content) throw new Error('上游对话没有返回内容：' + JSON.stringify(json).slice(0, 200));
+      return content;
+    } catch (e) {
+      lastErr = e;
+      const isAbort = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || e)));
+      if (attempt === 0 && isAbort) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+      throw e;
+    }
+  }
+  throw lastErr;
 }
 
 async function poolAccounts() {

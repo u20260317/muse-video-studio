@@ -14,12 +14,13 @@
 const fs = require('fs');
 const path = require('path');
 const upstream = require('./upstream');
+const store = require('./store');
 
 const LIB_DIR = path.join(__dirname, '..', 'library');
 
 function loadLibrary() {
 const read = (name) => { try { return JSON.parse(fs.readFileSync(path.join(LIB_DIR, name), 'utf8'));} catch { return [];}};
-return {
+const lib = {
 skills: read('skills.json'),
 prompts: read('prompts.json'),
 roles: read('roles.json'),
@@ -32,6 +33,28 @@ transitions: read('transitions.json'),
 titles: read('titles.json'),
 subtitleStyles: read('subtitle-styles.json'),
 };
+// 合并用户自定义条目（设置/素材库里添加的），自定义技能包同样能被分镜流水线选用
+try {
+  const db = store.load();
+  const hidden = db.libraryHidden || [];
+  const keyOf = (cat, it) => cat + '#' + (it.id || it.name);
+  for (const cat of Object.keys(lib)) {
+    lib[cat] = lib[cat].filter((it) => !hidden.includes(keyOf(cat, it)));
+    for (const c of (db.libraryCustom || []).filter((x) => x.cat === cat)) {
+      lib[cat].push({ ...c.item, id: c.id, _custom: c.id });
+    }
+  }
+} catch {}
+return lib;
+}
+
+// Agent 系统提示词：默认用内置顶级版；用户在设置页填了自定义版就用自定义版（留空恢复默认）
+function sysFor(key, dflt) {
+  try {
+    const o = (store.load().settings || {}).agentPrompts || {};
+    const v = o[key];
+    return (typeof v === 'string' && v.trim()) ? v : dflt;
+  } catch { return dflt; }
 }
 
 const SHOT_FORMULA = '[DURATION + ASPECT RATIO]. [SUBJECT] performs [VISIBLE ACTION] in [SETTING].\n' +
@@ -141,23 +164,23 @@ const range = skill && skill.shotCount? skill.shotCount: [4, 6];
 
 // 1) 编剧
 const outline = await upstream.chat([
-{ role: 'system', content: SCREENWRITER_SYS},
+{ role: 'system', content: sysFor('screenwriter', SCREENWRITER_SYS)},
 { role: 'user', content: '想法：' + idea + '\n画幅：' + project.aspect + '（竖屏优先）\n节拍数：' + range[0] + '-' + range[1] + ' 个' + guide},
-], 240000);
+], 420000);
 
 if (onStage) onStage('美术 Agent 定视觉圣经中…');
 // 2) 美术：视觉圣经（连戏锁）
 const visualBible = await upstream.chat([
-{ role: 'system', content: ART_SYS},
+{ role: 'system', content: sysFor('art', ART_SYS)},
 { role: 'user', content: '大纲：\n' + outline},
-], 180000);
+], 300000);
 
 if (onStage) onStage('分镜 Agent 拆镜头中…');
 // 3) 分镜
 const raw = await upstream.chat([
-{ role: 'system', content: STORYBOARD_SYS},
+{ role: 'system', content: sysFor('storyboard', STORYBOARD_SYS)},
 { role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible},
-], 240000);
+], 420000);
 
 const arr = extractJsonArray(raw);
 const shots = arr.filter((s) => s && s.prompt).slice(0, 10).map((s) => ({
@@ -175,9 +198,9 @@ return { outline, visualBible, shots, skillName: skill? skill.name: null};
 async function reviewStoryboard(outline, shots) {
 const text = shots.map((s, i) => '镜头' + (i + 1) + '（' + s.duration + 's）\n提示词：' + s.prompt + '\n字幕：' + (s.caption || '（无）')).join('\n\n');
 const raw = await upstream.chat([
-{ role: 'system', content: REVIEWER_SYS},
+{ role: 'system', content: sysFor('reviewer', REVIEWER_SYS)},
 { role: 'user', content: '大纲：\n' + outline + '\n\n分镜：\n' + text},
-], 180000);
+], 300000);
 try {
 const obj = extractJsonObject(raw, '审片 Agent');
 return { score: (obj.score === undefined? null: obj.score), verdict: obj.verdict || '', issues: Array.isArray(obj.issues)? obj.issues: []};
@@ -191,9 +214,9 @@ const shots = project.shots.filter((s) => s.prompt || s.caption);
 if (!shots.length) throw new Error('项目里还没有镜头');
 const text = shots.map((s, i) => '镜头' + (i + 1) + '：' + s.duration + 's，字幕「' + (s.caption || '无') + '」，状态 ' + s.status).join('\n');
 const raw = await upstream.chat([
-{ role: 'system', content: EDITOR_SYS},
+{ role: 'system', content: sysFor('editor', EDITOR_SYS)},
 { role: 'user', content: '项目：' + project.title + '（画幅 ' + project.aspect + (project.bgmFile? '，已上传 BGM': '，无 BGM') + '）\n' + text},
-], 180000);
+], 300000);
 const obj = extractJsonObject(raw, '剪辑 Agent');
 const clamp = (v, lo, hi, dft) => (typeof v === 'number' && isFinite(v))? Math.min(hi, Math.max(lo, v)): dft;
 return {
@@ -214,10 +237,19 @@ at: Date.now(),
 
 async function polishPrompt(text, aspect, duration) {
 const out = await upstream.chat([
-{ role: 'system', content: POLISHER_SYS},
+{ role: 'system', content: sysFor('polisher', POLISHER_SYS)},
 { role: 'user', content: '时长 ' + (duration || 5) + ' 秒，画幅 ' + (aspect || '9:16') + '。描述：' + text},
-], 180000);
+], 300000);
 return out.trim();
 }
 
-module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, SHOT_FORMULA};
+const AGENT_DEFS = [
+  { key: 'screenwriter', name: '编剧 Writer', desc: '一句话想法 → 故事大纲：卖点、人物、因果节拍链、钩子与收尾', def: SCREENWRITER_SYS },
+  { key: 'art', name: '美术 Art Director', desc: '大纲 → 视觉圣经：人物连戏锁、场景风格、全片质感（跨镜头一致性）', def: ART_SYS },
+  { key: 'storyboard', name: '分镜 Storyboard / DP', desc: '大纲+视觉圣经 → 镜头 JSON：六段式公式提示词、字幕、时长', def: STORYBOARD_SYS },
+  { key: 'reviewer', name: '审片 Reviewer（导演门禁）', desc: '按导演检查清单给分镜打分、挑硬伤、给修改意见', def: REVIEWER_SYS },
+  { key: 'polisher', name: '润色 Polisher', desc: '把一句中文描述改写成英文六段式专业镜头提示词', def: POLISHER_SYS },
+  { key: 'editor', name: '剪辑 Editor', desc: '成片前给剪辑方案：节奏、字幕样式、BGM 音量、封面帧、标题', def: EDITOR_SYS },
+];
+
+module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, SHOT_FORMULA, AGENT_DEFS };

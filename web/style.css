@@ -320,3 +320,10 @@ details.libsec > .libsec-body { padding: 4px 12px 12px; }
 .proxy-name { font-weight: 700; min-width: 90px; }
 .proxy-addr { flex: 1; color: var(--muted); font-size: 13px; word-break: break-all; }
 .navitem.active { box-shadow: var(--shadow-card), inset 3px 0 0 var(--gold); }
+
+#batchLines { width: 100%; }
+#customForm label, .agent-prompt textarea { width: 100%; }
+#customForm label { display: block; margin-top: 8px; }
+#customForm input, #customForm textarea { width: 100%; margin-top: 4px; }
+.agent-prompt { margin-bottom: 16px; }
+.agent-prompt textarea { margin-top: 6px; }

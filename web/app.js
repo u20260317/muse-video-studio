@@ -20,12 +20,16 @@ async function api(method, url, body) {
   if (!res.ok) throw new Error(json.error || ('HTTP ' + res.status));
   return json;
 }
+async function reloadLibrary() {
+  try { library = await api('GET', '/api/library'); renderLibrary(); } catch {}
+}
 async function refresh() {
   state = await api('GET', '/api/state');
   if (!library) {
     try { library = await api('GET', '/api/library'); renderLibrary(); } catch {}
   }
   render();
+  renderBatches();
 }
 function renderLibrary() {
   if (!library) return;
@@ -120,6 +124,18 @@ function renderLibrary() {
   renderRecipes($('transLib'), library.transitions, (s) => s.cmd, (s) => s.scene);
   renderRecipes($('titleLib'), library.titles, (s) => s.example, (s) => '公式：' + s.formula);
   renderRecipes($('subStyleLib'), library.subtitleStyles, (s) => s.style, (s) => s.scene);
+  const bs = $('batchSkill');
+  if (bs) {
+    const cur = bs.value;
+    bs.innerHTML = '<option value="">无技能包（自由发挥）</option>';
+    for (const sk of library.skills) {
+      const o = document.createElement('option');
+      o.value = sk.id; o.textContent = '技能：' + sk.name; o.title = sk.description || '';
+      bs.appendChild(o);
+    }
+    bs.value = cur;
+  }
+  renderCustomLib();
 }
 function currentProject() {
   return state && state.projects.find((p) => p.id === currentId);
@@ -347,13 +363,13 @@ try { if (localStorage.getItem('mvs-sidebar') === 'hidden') document.body.classL
 let currentView = 'studio';
 function showView(v) {
   currentView = v;
-  for (const name of ['studio', 'library', 'accounts', 'settings']) {
+  for (const name of ['studio', 'library', 'batch', 'accounts', 'settings']) {
     const el = $('view-' + name);
     if (el) el.classList.toggle('hidden', name !== v);
   }
   document.querySelectorAll('.navitem').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   if (v === 'accounts') loadPoolAccounts();
-  if (v === 'settings') { refreshUpstreamLog(); loadPoolAccounts(); }
+  if (v === 'settings') { refreshUpstreamLog(); loadPoolAccounts(); loadAgentPrompts(); }
 }
 document.querySelectorAll('.navitem').forEach((b) => { b.onclick = () => showView(b.dataset.view); });
 showView('studio');
@@ -436,9 +452,212 @@ document.querySelectorAll('.subitem').forEach((b) => {
     document.querySelectorAll('.subitem').forEach((x) => x.classList.toggle('active', x === b));
     document.querySelectorAll('[data-subpanel]').forEach((el) => el.classList.toggle('hidden', el.dataset.subpanel !== b.dataset.sub));
     if (b.dataset.sub === 'proxy') loadPoolAccounts();
+    if (b.dataset.sub === 'agents') loadAgentPrompts();
     if (b.dataset.sub === 'engine') refreshUpstreamLog();
   };
 });
+// ---------------- 批量生产 ----------------
+$('btnStartBatch').onclick = async () => {
+  const lines = $('batchLines').value.split('\n').map((x) => x.trim()).filter(Boolean);
+  if (!lines.length) return toast('先粘贴主题，一行一个', true);
+  try {
+    await api('POST', '/api/batch', { lines, skillId: $('batchSkill').value || null, aspect: $('batchAspect').value });
+    toast('批量生产已开始，共 ' + lines.length + ' 条');
+    showView('batch');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+function renderBatches() {
+  const box = $('batchList');
+  if (!box || !state) return;
+  box.innerHTML = '';
+  const batches = state.batches || [];
+  if (!batches.length) { box.innerHTML = '<p class="hint">还没有批量任务。</p>'; return; }
+  for (const b of batches) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.style.marginBottom = '12px';
+    const done = b.items.filter((i) => i.status === 'done').length;
+    const head = document.createElement('div');
+    head.className = 'row between';
+    const t = document.createElement('b');
+    t.textContent = new Date(b.createdAt).toLocaleString() + ' · 共 ' + b.items.length + ' 条 · 完成 ' + done + ' · ' + ({ running: '进行中', finished: '已结束', cancelled: '已取消' }[b.status] || b.status);
+    head.appendChild(t);
+    if (b.status === 'running') {
+      const c = document.createElement('button');
+      c.className = 'btn small danger'; c.textContent = '取消批次';
+      c.onclick = async () => { try { await api('POST', '/api/batch/' + b.id + '/cancel', {}); refresh(); } catch (e) { toast(e.message, true); } };
+      head.appendChild(c);
+    }
+    card.appendChild(head);
+    for (const it of b.items) {
+      const row = document.createElement('div');
+      row.className = 'proxy-row';
+      const nm = document.createElement('span');
+      nm.style.flex = '1'; nm.style.fontWeight = '600'; nm.textContent = it.title;
+      const chip = document.createElement('span');
+      chip.className = 'badge' + (it.status === 'done' ? ' done' : it.status === 'failed' ? ' failed' : '');
+      chip.style.whiteSpace = 'normal';
+      chip.textContent = it.status + (it.exportFile ? '：' + it.exportFile : '') + (it.error ? '：' + it.error : '');
+      row.appendChild(nm); row.appendChild(chip);
+      card.appendChild(row);
+    }
+    box.appendChild(card);
+  }
+}
+
+// ---------------- Agent 系统提示词（可自定义） ----------------
+let agentDefsLoaded = false;
+async function loadAgentPrompts() {
+  if (agentDefsLoaded) return;
+  try {
+    const data = await api('GET', '/api/agent-defaults');
+    agentDefsLoaded = true;
+    const box = $('agentPromptList');
+    if (!box) return;
+    box.innerHTML = '';
+    for (const a of data.agents) {
+      const wrap = document.createElement('div');
+      wrap.className = 'agent-prompt';
+      const head = document.createElement('div');
+      head.className = 'row between';
+      const t = document.createElement('b'); t.textContent = a.name;
+      const load = document.createElement('button');
+      load.className = 'btn small ghost'; load.textContent = '载入默认版编辑';
+      head.appendChild(t); head.appendChild(load);
+      const d = document.createElement('p');
+      d.className = 'hint'; d.textContent = a.desc + '（默认版 ' + a.def.length + ' 字）';
+      const ta = document.createElement('textarea');
+      ta.rows = 7; ta.dataset.agentKey = a.key;
+      ta.value = (data.overrides || {})[a.key] || '';
+      ta.placeholder = '留空 = 使用内置顶级默认版';
+      load.onclick = () => { ta.value = a.def; ta.focus(); };
+      wrap.appendChild(head); wrap.appendChild(d); wrap.appendChild(ta);
+      box.appendChild(wrap);
+    }
+  } catch {}
+}
+$('btnSaveAgentPrompts').onclick = async () => {
+  const agentPrompts = {};
+  document.querySelectorAll('textarea[data-agent-key]').forEach((ta) => { agentPrompts[ta.dataset.agentKey] = ta.value; });
+  try {
+    await api('POST', '/api/settings', { agentPrompts });
+    $('agentPromptMsg').textContent = '已保存，立即生效';
+    toast('Agent 提示词已保存');
+  } catch (e) { toast(e.message, true); }
+};
+
+// ---------------- 素材库自定义条目 ----------------
+const LIB_CATS = [
+  { cat: 'skills', label: '题材技能包', fields: [['name', '名称', 'text'], ['description', '简介', 'text'], ['screenwriterGuide', '编剧指导', 'ta'], ['shotMin', '最少镜头数', 'num'], ['shotMax', '最多镜头数', 'num']] },
+  { cat: 'prompts', label: 'Prompt 灵感', fields: [['name', '名称', 'text'], ['prompt', '提示词', 'ta'], ['duration', '时长（秒）', 'num'], ['aspect', '画幅', 'text']] },
+  { cat: 'roles', label: 'Agent 角色', fields: [['name', '名称', 'text'], ['duty', '职责', 'ta'], ['keyRules', '要点（一行一条）', 'ta']] },
+  { cat: 'moves', label: '运镜', fields: [['name', '名称', 'text'], ['en', '英文片段', 'text'], ['use', '适用场景', 'text']] },
+  { cat: 'negatives', label: '负面词', fields: [['name', '名称', 'text'], ['en', '英文片段', 'text']] },
+  { cat: 'ffmpegSkills', label: 'FFmpeg 技能', fields: [['name', '名称', 'text'], ['cmd', '命令', 'ta'], ['scene', '适用场景', 'text']] },
+  { cat: 'modelSkills', label: '3D 建模技能', fields: [['name', '名称', 'text'], ['code', 'Blender 脚本', 'ta'], ['scene', '说明', 'text']] },
+  { cat: 'colorSkills', label: '调色', fields: [['name', '名称', 'text'], ['vf', 'FFmpeg 滤镜串', 'ta'], ['scene', '适用场景', 'text']] },
+  { cat: 'transitions', label: '转场', fields: [['name', '名称', 'text'], ['cmd', '命令', 'ta'], ['scene', '适用场景', 'text']] },
+  { cat: 'titles', label: '标题钩子', fields: [['name', '名称', 'text'], ['formula', '公式', 'text'], ['example', '示例', 'text']] },
+  { cat: 'subtitleStyles', label: '字幕样式', fields: [['name', '名称', 'text'], ['style', 'force_style 串', 'ta'], ['scene', '适用场景', 'text']] },
+];
+let customEditing = null;
+function renderCustomLib() {
+  const sel = $('customCat');
+  if (!sel || !library) return;
+  if (!sel.options.length) {
+    for (const c of LIB_CATS) {
+      const o = document.createElement('option');
+      o.value = c.cat; o.textContent = c.label;
+      sel.appendChild(o);
+    }
+  }
+  const box = $('customLibList');
+  box.innerHTML = '';
+  let any = false;
+  for (const c of LIB_CATS) {
+    for (const it of (library[c.cat] || []).filter((x) => x._custom)) {
+      any = true;
+      const row = document.createElement('div');
+      row.className = 'proxy-row';
+      const nm = document.createElement('span');
+      nm.style.flex = '1'; nm.style.fontWeight = '600';
+      nm.textContent = '[' + c.label + '] ' + it.name;
+      const ed = document.createElement('button');
+      ed.className = 'btn small ghost'; ed.textContent = '编辑';
+      ed.onclick = () => openCustomForm(c.cat, it);
+      const del = document.createElement('button');
+      del.className = 'btn small danger'; del.textContent = '删除';
+      del.onclick = async () => {
+        if (!confirm('删除这条自定义' + c.label + '？')) return;
+        try { await api('DELETE', '/api/library/custom/' + it._custom); toast('已删除'); reloadLibrary(); }
+        catch (e) { toast(e.message, true); }
+      };
+      row.appendChild(nm); row.appendChild(ed); row.appendChild(del);
+      box.appendChild(row);
+    }
+  }
+  if (!any) box.innerHTML = '<p class="hint">还没有自定义条目。内置的都是现成的顶级货，你也可以把自己的独门配方加进来——加的技能包能直接在分镜时选用，调色能直接套用到成片。</p>';
+}
+function openCustomForm(cat, item) {
+  const cfg = LIB_CATS.find((x) => x.cat === cat);
+  if (!cfg) return;
+  customEditing = { id: item ? item._custom : null, cat };
+  const box = $('customForm');
+  box.innerHTML = '';
+  box.classList.remove('hidden');
+  const title = document.createElement('b');
+  title.textContent = (item ? '编辑' : '添加') + '自定义 · ' + cfg.label;
+  box.appendChild(title);
+  const inputs = {};
+  for (const [key, label, type] of cfg.fields) {
+    const lab = document.createElement('label');
+    lab.textContent = label;
+    const inp = type === 'ta' ? document.createElement('textarea') : document.createElement('input');
+    if (type === 'num') inp.type = 'number';
+    if (type === 'ta') inp.rows = 4;
+    if (item) {
+      if (cat === 'skills' && key === 'shotMin') inp.value = (item.shotCount || [4, 6])[0];
+      else if (cat === 'skills' && key === 'shotMax') inp.value = (item.shotCount || [4, 6])[1];
+      else if (cat === 'roles' && key === 'keyRules') inp.value = (item.keyRules || []).join('\n');
+      else inp.value = item[key] !== undefined && item[key] !== null ? item[key] : '';
+    }
+    lab.appendChild(inp);
+    box.appendChild(lab);
+    inputs[key] = inp;
+  }
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.style.marginTop = '10px';
+  const save = document.createElement('button');
+  save.className = 'btn small primary'; save.textContent = '保存';
+  save.onclick = async () => {
+    const obj = {};
+    for (const [key] of cfg.fields) obj[key] = inputs[key].value;
+    if (cat === 'skills') {
+      obj.shotCount = [parseInt(obj.shotMin, 10) || 3, parseInt(obj.shotMax, 10) || 5];
+      delete obj.shotMin; delete obj.shotMax;
+    }
+    if (cat === 'roles') obj.keyRules = String(obj.keyRules || '').split('\n').map((x) => x.trim()).filter(Boolean);
+    if (cat === 'prompts') { obj.category = '自定义'; obj.source = '我的自定义'; obj.duration = parseInt(obj.duration, 10) || 5; obj.aspect = obj.aspect || '9:16'; }
+    if (!String(obj.name || '').trim()) return toast('条目要有名称', true);
+    try {
+      if (customEditing.id) await api('PUT', '/api/library/custom/' + customEditing.id, { item: obj });
+      else await api('POST', '/api/library/custom', { cat, item: obj });
+      box.classList.add('hidden');
+      toast('已保存');
+      reloadLibrary();
+    } catch (e) { toast(e.message, true); }
+  };
+  const cancel = document.createElement('button');
+  cancel.className = 'btn small ghost'; cancel.textContent = '取消';
+  cancel.onclick = () => box.classList.add('hidden');
+  row.appendChild(save); row.appendChild(cancel);
+  box.appendChild(row);
+  box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+$('btnCustomAdd').onclick = () => openCustomForm($('customCat').value, null);
+
 function renderProxyPanel(accs) {
   const sys = $('proxySysRow');
   if (sys) {
