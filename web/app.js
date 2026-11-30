@@ -986,8 +986,16 @@ if (btnMcpCursor) btnMcpCursor.onclick = () => mcpInstall('cursor', 'Cursor');
 const btnCopyMcp = $('btnCopyMcp');
 if (btnCopyMcp) btnCopyMcp.onclick = async () => {
   const el = $('mcpConfig');
-  if (!el || !el.textContent) return toast('配置还没生成，等状态刷新后再试', true);
-  try { await navigator.clipboard.writeText(el.textContent); toast('MCP 配置已复制'); } catch { toast('复制失败，请手动选中复制', true); }
+  const text = el && el.textContent;
+  if (!text) return toast('配置还没生成，等状态刷新后再试', true);
+  try { await navigator.clipboard.writeText(text); return toast('✅ MCP 配置已复制，粘贴到工具的配置文件即可'); } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove();
+    toast(ok ? '✅ MCP 配置已复制，粘贴到工具的配置文件即可' : '复制失败，请手动选中复制', !ok);
+  } catch { toast('复制失败，请手动选中复制', true); }
 };
 
 // 设置页子分页
