@@ -1,12 +1,12 @@
 # 🎬 Muse Video Studio
 
-![version](https://img.shields.io/badge/version-0.11.0-0fa98a)
+![version](https://img.shields.io/badge/version-0.11.1-0fa98a)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-1a2138)
 ![electron](https://img.shields.io/badge/Electron-33-47848f)
 ![node](https://img.shields.io/badge/Node-20%2B-339933)
 ![ffmpeg](https://img.shields.io/badge/FFmpeg-bundled-007808)
 
-**AI 视频一体化流水线**：一句话想法 → 编剧/美术/分镜/审片多智能体流水线 → Muse 视频生成 → FFmpeg 自动成片（拼接＋烧字幕＋混 BGM＋封面）。短剧、祝福视频、带货、科普全品类通吃；带批量生产（一行一个主题自动出片），适合抖音 / TikTok / YouTube Shorts 日更批量发布。
+**AI 视频创作与发布一体化平台**：一句话想法 → 虚拟剧组多智能体 + 决策引擎（带经验反馈回路，越用越准）→ Muse 视频生成 → FFmpeg 自动成片（拼接＋烧字幕＋混 BGM＋TTS 配音＋质检）→ 12 平台发布矩阵一键分发。短剧、祝福视频、带货、科普全品类通吃；支持参考图/人脸建模、批量生产（一行一个主题自动出片），适合抖音 / TikTok / YouTube Shorts 日更批量发布。全模块化架构，后期迭代只动对应模块。
 
 桌面应用开箱即用：**muse2api 引擎、FFmpeg 全部内置**，双击打开自动准备环境、自动生成密钥、自动启动引擎，不用单独装服务、不用申请任何 API Key。
 

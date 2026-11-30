@@ -146,7 +146,7 @@ async function handle(msg) {
       return result(id, {
         protocolVersion: (params && params.protocolVersion) || '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'muse-video-studio', version: '0.11.0' },
+        serverInfo: { name: 'muse-video-studio', version: '0.11.1' },
       });
     }
     if (method === 'ping') return result(id, {});

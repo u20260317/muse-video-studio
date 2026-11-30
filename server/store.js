@@ -42,6 +42,9 @@ function load() {
     if (!db.publishes) db.publishes = [];
     if (!db.publishAccounts) db.publishAccounts = [];
     if (!db.pubWindowRequests) db.pubWindowRequests = [];
+    if (!db.runHistory) db.runHistory = [];
+    if (!db.publishHistory) db.publishHistory = [];
+    for (const pr of db.projects || []) if (!pr.refs) pr.refs = [];
   } catch {
     db = defaultDb();
     persist();

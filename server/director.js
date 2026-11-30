@@ -63,13 +63,34 @@ async function runSmartProject(projectId, opts) {
     if (p) { decide(p, t); store.save(); }
     if (opts.onNote) { try { opts.onNote(t); } catch {} }
   };
+  const insights = require('./insights');
+  let chosenSkillId = opts.skillId || null;
+  let insStats = { runs: 0, skillStats: {} };
+  let lessons = '';
+  try { const dbNow = store.load(); insStats = insights.compute(dbNow); lessons = insights.lessonsText(dbNow); } catch {}
+  const recordOutcome = (qcOk) => {
+    try {
+      const p = getProject(projectId);
+      if (!p) return;
+      insights.recordRun({
+        skillId: chosenSkillId,
+        reviewScore: p.lastReview && typeof p.lastReview.score === 'number' ? p.lastReview.score : null,
+        shotsTotal: (p.shots || []).length,
+        shotsOk: (p.shots || []).filter((x) => x.status === 'done').length,
+        qcOk: qcOk === undefined ? null : qcOk,
+        topIssues: ((p.lastReview && p.lastReview.issues) || []).map((i) => String((i && i.problem) || '').slice(0, 14)).filter(Boolean).slice(0, 3),
+      });
+    } catch {}
+  };
   try {
+    if (insStats.runs > 0) note('🧠 经验库已载入：参考 ' + insStats.runs + ' 条历史生产反馈做本次决策');
     // 1) 策划：没指定技能包时由导演策划 Agent 按主题选
     let skillId = opts.skillId || null;
     if (!skillId) {
       const p = getProject(projectId); setStage(p, '导演策划 Agent 选技能包中…'); store.save();
       try {
-        const plan = await agents.planForTopic(idea, p.aspect);
+        const plan = await agents.planForTopic(idea, p.aspect, lessons);
+        chosenSkillId = plan.skillId || chosenSkillId;
         if (plan.skillId) { skillId = plan.skillId; note('🎬 导演策划：选用技能包「' + plan.skillName + '」——' + plan.reason); }
         else note('🎬 导演策划：没有贴合的技能包，自由发挥——' + (plan.reason || ''));
         if (plan.strategy) note('🎬 镜头策略：' + plan.strategy);
@@ -98,9 +119,12 @@ async function runSmartProject(projectId, opts) {
     }
     note('✍️ 分镜完成：' + result.shots.length + ' 个镜头' + (result.skillName ? '（技能包：' + result.skillName + '）' : ''));
 
-    // 3) 审片门禁 + 回炉（最多 2 轮）
+    // 3) 审片门禁 + 回炉（动态轮数：该技能包历史平均分偏低时放宽到 3 轮）
     const THRESHOLD = 75;
-    for (let round = 1; round <= 2; round++) {
+    const skillAvg = chosenSkillId && insStats.skillStats[chosenSkillId] ? insStats.skillStats[chosenSkillId].avgScore : null;
+    const MAX_ROUNDS = (skillAvg !== null && skillAvg < 70) ? 3 : 2;
+    if (MAX_ROUNDS === 3) note('🧠 经验库提示：技能包历史平均分 ' + skillAvg + ' 偏低，本次回炉上限放宽到 3 轮');
+    for (let round = 1; round <= MAX_ROUNDS; round++) {
       const p = getProject(projectId); setStage(p, '审片 Agent 门禁检查中（第 ' + round + ' 轮）…'); store.save();
       let review = null;
       try { review = await agents.reviewStoryboard(result.outline, getProject(projectId).shots); }
@@ -115,7 +139,7 @@ async function runSmartProject(projectId, opts) {
       if (review.score >= THRESHOLD) { note('✅ 达到 ' + THRESHOLD + ' 分门禁线，放行'); break; }
       const bad = [...new Set((review.issues || []).map((i) => i.shot).filter((n) => Number.isInteger(n) && n >= 1 && n <= getProject(projectId).shots.length))];
       if (!bad.length) { note('🔍 分数偏低但没定位到具体镜头，放行'); break; }
-      if (round === 2) { note('⚠️ 回炉 2 轮仍未达标，带伤放行（问题镜头：' + bad.join('、') + '）'); break; }
+      if (round === MAX_ROUNDS) { note('⚠️ 回炉 ' + MAX_ROUNDS + ' 轮仍未达标，带伤放行（问题镜头：' + bad.join('、') + '）'); break; }
       const p3 = getProject(projectId); setStage(p3, '提示词工程师按审片意见回炉改词中…'); store.save();
       try {
         const fixed = await agents.repairShots(getProject(projectId), review.issues, result.visualBible);
@@ -129,7 +153,7 @@ async function runSmartProject(projectId, opts) {
       const p = getProject(projectId); setStage(p, '提示词工程师优化全片提示词中…'); store.save();
     }
     try {
-      const n = await agents.optimizePrompts(getProject(projectId), result.visualBible);
+      const n = await agents.optimizePrompts(getProject(projectId), result.visualBible, lessons);
       store.save();
       note('⚡ 提示词优化完成：' + n + ' 个镜头生成了优化版提示词（生成时优先使用）');
     } catch (e) { note('⚡ 提示词优化失败，使用原提示词生成（' + short(e) + '）'); }
@@ -179,6 +203,7 @@ async function runSmartProject(projectId, opts) {
 
     if (opts.exportAfter === false) {
       const p = getProject(projectId); setStage(p, null); store.save();
+      recordOutcome(null);
       return { exported: null };
     }
     // 7) 成片
@@ -190,8 +215,10 @@ async function runSmartProject(projectId, opts) {
     store.load().exports.unshift(rec);
     const p = getProject(projectId); setStage(p, null); store.save();
     note('🏁 成片完成：' + out.file);
+    recordOutcome(rec.qc ? rec.qc.ok : null);
     return { exported: rec };
   } catch (e) {
+    recordOutcome(null);
     const p = getProject(projectId);
     if (p) { setStage(p, null); decide(p, '❌ 智能流水线中断：' + short(e)); store.save(); }
     throw e;

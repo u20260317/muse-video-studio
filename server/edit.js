@@ -100,6 +100,30 @@ async function makeEndCard(text, aspect, workDir, editCfg) {
   return { file: out, duration: dur };
 }
 
+/* 成片质检：黑屏/静音/无音轨快速扫描（ffmpeg blackdetect + silencedetect），坏片提前标出来 */
+async function qcCheck(filePath, duration, hasAudio) {
+  const qc = { ok: true, warnings: [], blackSec: 0, silenceSec: 0 };
+  if (hasAudio === false) { qc.ok = false; qc.warnings.push('无音轨'); }
+  try {
+    const { stderr } = await run(FFMPEG, ['-i', filePath, '-vf', 'blackdetect=d=1.0:pix_th=0.10', '-af', 'silencedetect=noise=-45dB:d=1.5', '-f', 'null', '-'], 10 * 60 * 1000);
+    let black = 0;
+    for (const m of String(stderr).matchAll(/black_duration:([\d.]+)/g)) black += parseFloat(m[1]);
+    let sil = 0;
+    for (const m of String(stderr).matchAll(/silence_duration: ([\d.]+)/g)) sil += parseFloat(m[1]);
+    qc.blackSec = Math.round(black * 10) / 10;
+    qc.silenceSec = Math.round(sil * 10) / 10;
+    const dur = duration || 0;
+    if (dur > 0 && black > Math.max(2, dur * 0.25)) { qc.ok = false; qc.warnings.push('黑屏约 ' + qc.blackSec + 's'); }
+    if (dur > 0 && hasAudio !== false && sil > dur * 0.6) { qc.ok = false; qc.warnings.push('静音约 ' + qc.silenceSec + 's（疑似无有效声音）'); }
+  } catch { qc.warnings.push('质检未跑完'); }
+  return qc;
+}
+
+async function extractFrame(srcPath, outPath, atSec) {
+  await run(FFMPEG, ['-y', '-ss', String(atSec == null ? 0.5 : atSec), '-i', srcPath, '-frames:v', '1', '-q:v', '3', outPath], 60000);
+  return outPath;
+}
+
 async function exportProject(project, editCfg) {
   const shots = project.shots.filter((s) => s.status === 'done' && s.mediaFile);
   if (!shots.length) throw new Error('没有已生成的镜头，先生成或上传素材');
@@ -120,8 +144,10 @@ async function exportProject(project, editCfg) {
     const useXfade = !!transition && segs.length >= 2;
     // SRT：按实际片段时长累计（xfade 时每个交界压缩 TD，字幕跟着画面走）
     let t = 0; const srtLines = []; let n = 0;
+    const narrOffsets = [];
     shots.forEach((s, i) => {
       const d = segs[i].duration;
+      if (s.caption && s.caption.trim()) narrOffsets.push({ i, start: t, text: s.caption.trim() });
       if (s.caption && s.caption.trim()) {
         n++;
         const end = t + d - (useXfade && i < shots.length - 1 ? TD : 0);
@@ -180,6 +206,35 @@ async function exportProject(project, editCfg) {
       filters.push(`[1:a]volume=${vol}[bgm]`, `[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]`);
       aLabel = '[aout]';
     }
+    // TTS 配音：项目开了配音就逐镜合成旁白，按镜头起点对齐混入（原声/BGM 自动压低）
+    if (project.tts) {
+      try {
+        const tts = require('./tts');
+        if (tts.available() && narrOffsets.length) {
+          const voice = (store.load().settings || {}).ttsVoice || tts.DEFAULT_VOICE;
+          const narr = [];
+          for (const no of narrOffsets) {
+            const dest = path.join(workDir, 'narr_' + no.i + '.mp3');
+            try { await tts.synthesizeTo(no.text, voice, dest); narr.push({ file: dest, start: no.start }); } catch {}
+          }
+          if (narr.length) {
+            let nextIdx = hasBgm ? 2 : 1;
+            const labels = [];
+            for (const nr of narr) {
+              args.push('-i', nr.file);
+              const ms = Math.max(0, Math.round(nr.start * 1000));
+              filters.push(`[${nextIdx}:a]adelay=${ms}|${ms}[narr${nextIdx}]`);
+              labels.push('[narr' + nextIdx + ']');
+              nextIdx++;
+            }
+            const duckSrc = aLabel.startsWith('[') ? aLabel : '[' + aLabel + ']';
+            filters.push(`${duckSrc}volume=0.45[ducked]`);
+            filters.push(`[ducked]${labels.join('')}amix=inputs=${labels.length + 1}:duration=first:normalize=0[aout2]`);
+            aLabel = '[aout2]';
+          }
+        }
+      } catch {}
+    }
     if (filters.length) args.push('-filter_complex', filters.join(';'));
     args.push('-map', vLabel, '-map', aLabel, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18',
       '-b:v', editCfg.videoBitrate || '8M', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-shortest', outPath);
@@ -202,7 +257,8 @@ async function exportProject(project, editCfg) {
         await run(FFMPEG, ['-y', '-ss', String(offset), '-i', outPath, '-frames:v', '1', '-q:v', '3', path.join(store.exportsDir(), coverName)], 60000);
       } catch { coverName = null; }
     }
-    return { file: outName, srtFile: srtName, coverFile: coverName, duration: info.duration, shotsUsed: shots.length };
+    const qc = await qcCheck(outPath, info.duration, info.hasAudio);
+    return { file: outName, srtFile: srtName, coverFile: coverName, duration: info.duration, shotsUsed: shots.length, qc };
   } finally {
     try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
   }
@@ -288,6 +344,27 @@ async function exportTool(rec, tool, params) {
     await run(FFMPEG, ['-y', '-i', src, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
     return { file: out, isImage: false };
   }
+  if (tool === 'covertitle') {
+    const text = String(params.text || '').trim().slice(0, 16);
+    if (!text) throw new Error('先输入封面大字');
+    const coverSrc = rec.coverFile && fs.existsSync(path.join(store.exportsDir(), rec.coverFile)) ? path.join(store.exportsDir(), rec.coverFile) : null;
+    const tmpFrame = path.join(store.exportsDir(), base + '_ct-src.jpg');
+    if (!coverSrc) await run(FFMPEG, ['-y', '-ss', '1', '-i', src, '-frames:v', '1', '-q:v', '3', tmpFrame], 60000);
+    const fonts = process.platform === 'win32'
+      ? ['C:/Windows/Fonts/msyhbd.ttc', 'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf']
+      : process.platform === 'darwin'
+        ? ['/System/Library/Fonts/PingFang.ttc', '/System/Library/Fonts/STHeiti Medium.ttc']
+        : ['/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'];
+    const font = fonts.find((f) => fs.existsSync(f));
+    if (!font) throw new Error('这台机器上没找到可用字体文件');
+    const escText = text.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'").replace(/%/g, '\\%');
+    const escFont = font.replace(/:/g, '\\:');
+    const vf = "drawtext=fontfile='" + escFont + "':text='" + escText + "':fontcolor=#ffd968:fontsize=76:borderw=3:bordercolor=black@0.7:box=1:boxcolor=black@0.42:boxborderw=26:x=(w-tw)/2:y=h-th-120";
+    const out = base + '_bigtitle.jpg';
+    await run(FFMPEG, ['-y', '-i', coverSrc || tmpFrame, '-vf', vf, '-frames:v', '1', '-q:v', '3', path.join(store.exportsDir(), out)], 60000);
+    if (!coverSrc) { try { fs.unlinkSync(tmpFrame); } catch {} }
+    return { file: out, isImage: true };
+  }
   if (tool === 'watermark') {
     const text = String(params.text || '').trim();
     if (!text) throw new Error('先输入水印文字');
@@ -333,4 +410,4 @@ async function checkFfmpeg() {
   }
 }
 
-module.exports = { exportProject, exportTool, checkFfmpeg, probe };
+module.exports = { exportProject, exportTool, checkFfmpeg, probe , extractFrame };

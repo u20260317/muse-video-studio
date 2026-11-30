@@ -31,6 +31,7 @@ async function refresh() {
   render();
   renderBatches();
   if (currentView === 'publish') renderPublishes();
+  if (currentView === 'dashboard') renderDashboard();
   const mcpEl = $('mcpConfig');
   if (mcpEl && state.appInfo && state.appInfo.mcpPath) {
     const cfg = { mcpServers: { 'muse-video-studio': { command: state.appInfo.exePath, args: [state.appInfo.mcpPath], env: { ELECTRON_RUN_AS_NODE: '1' } } } };
@@ -199,6 +200,13 @@ function render() {
     const sub = document.createElement('div');
     sub.className = 'sub';
     sub.textContent = `${new Date(ex.createdAt).toLocaleString()} · ${ex.shotsUsed} 镜头 · ${ex.duration ? ex.duration.toFixed(1) + 's' : ''}`;
+    if (ex.qc) {
+      const q = document.createElement('div');
+      q.className = 'badge' + (ex.qc.ok ? ' done' : ' failed');
+      q.style.marginTop = '4px';
+      q.textContent = ex.qc.ok ? '✅ 质检通过' : '⚠️ 质检：' + (ex.qc.warnings || []).join('、');
+      card.appendChild(q);
+    }
     card.appendChild(sub);
     const links = document.createElement('div');
     links.className = 'row';
@@ -239,6 +247,7 @@ function render() {
         ['gif', '🎞 GIF', () => ({})],
         ['audio', '🎵 提音频', () => ({})],
         ['watermark', '©️ 水印', () => { const v = prompt('水印文字（右上角）', ''); return v === null || !v.trim() ? null : { text: v.trim() }; }],
+        ['covertitle', '🅰 大字封面', () => { const v = prompt('封面大字（16 字内）', ''); return v === null || !v.trim() ? null : { text: v.trim() }; }],
         ['custom', '🛠 自定义命令', () => { const v = prompt('FFmpeg 命令模板，用 {in} 和 {out} 占位。例：\nffmpeg -i {in} -vf eq=saturation=1.4 -c:a copy {out}', ''); return v === null || !v.trim() ? null : { cmd: v.trim() }; }],
       ];
       for (const [tool, label, getParams] of advTools) {
@@ -318,6 +327,9 @@ function render() {
   if (edh && state.exportsDir) { edh.textContent = '📁 ' + state.exportsDir; edh.title = state.exportsDir; }
     $('projAspect').textContent = p.aspect + (p.aspect === '9:16' ? ' · Shorts' : '');
   $('bgmName').textContent = p.bgmFile ? '已设置 BGM' : '';
+  const pt = $('projTts');
+  if (pt) pt.checked = !!p.tts;
+  renderProjRefs(p);
 
   // 生成进度条
   const prog = $('projProgress');
@@ -440,13 +452,14 @@ try { if (localStorage.getItem('mvs-sidebar') === 'hidden') document.body.classL
 let currentView = 'studio';
 function showView(v) {
   currentView = v;
-  for (const name of ['studio', 'library', 'batch', 'publish', 'accounts', 'settings']) {
+  for (const name of ['studio', 'library', 'batch', 'publish', 'dashboard', 'accounts', 'settings']) {
     const el = $('view-' + name);
     if (el) el.classList.toggle('hidden', name !== v);
   }
   document.querySelectorAll('.navitem').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   if (v === 'accounts') loadPoolAccounts();
   if (v === 'publish') renderPublishes();
+  if (v === 'dashboard') { loadPoolAccounts(); renderDashboard(); }
   if (v === 'settings') { refreshUpstreamLog(); loadPoolAccounts(); loadAgentPrompts(); }
 }
 document.querySelectorAll('.navitem').forEach((b) => { b.onclick = () => showView(b.dataset.view); });
@@ -455,6 +468,14 @@ showView('studio');
 function openSettings() {
   if (state) $('setBase').value = state.settings.upstreamBaseUrl || '';
   if (state) $('setExportsDir').value = state.settings.exportsDir || '';
+  const tv = $('setTtsVoice');
+  if (tv && state.tts && state.tts.voices) {
+    const cur = state.settings.ttsVoice || state.tts.voices[0].id;
+    if (!tv.options.length) for (const v of state.tts.voices) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.name; tv.appendChild(o); }
+    tv.value = cur;
+    const th = $('ttsHint');
+    if (th && !state.tts.available) th.textContent = '⚠️ 配音引擎还没就绪（edge-tts 未安装或引擎未启动完），重启应用等引擎装好后可用；现在开配音导出会自动跳过旁白。';
+  }
   showView('settings');
 }
 function closeSettings() { showView('studio'); }
@@ -572,7 +593,137 @@ async function loadPoolAccounts() {
     box.innerHTML = '<p class="hint">读取账号池失败：' + e.message + '（引擎未连通时读不到）</p>';
   }
 }
+document.querySelectorAll('#pubFilters [data-pf2]').forEach((b) => {
+  b.onclick = () => { pubFilter = b.dataset.pf2; document.querySelectorAll('#pubFilters [data-pf2]').forEach((x) => x.classList.toggle('primary', x === b)); renderPublishes(); };
+});
+
+// ---------------- 数据看板 ----------------
+const AGENT_NAMES = { screenwriter: '编剧', art: '美术', storyboard: '分镜', reviewer: '审片', polisher: '润色', editor: '剪辑', planner: '导演策划', prompteng: '提示词工程师', pubcopy: '发布文案' };
+function fmtTok(n) {
+  n = Number(n) || 0;
+  if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+  return String(n);
+}
+function renderDashboard() {
+  if (!state) return;
+  const u = state.usageStats || { total: {}, byDay: {}, byAgent: {} };
+  const t = u.total || {};
+  const todayKey = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0');
+  const td = (u.byDay || {})[todayKey] || {};
+  const genTotal = (t.videos || 0) + (t.images || 0);
+  const failRate = genTotal + (t.genFailed || 0) ? Math.round((t.genFailed || 0) / (genTotal + (t.genFailed || 0)) * 100) : 0;
+  const cards = [
+    ['今日 Token（估算）', fmtTok((td.estTokensIn || 0) + (td.estTokensOut || 0)), '进 ' + fmtTok(td.estTokensIn) + ' · 出 ' + fmtTok(td.estTokensOut)],
+    ['累计 Token（估算）', fmtTok((t.estTokensIn || 0) + (t.estTokensOut || 0)), '进 ' + fmtTok(t.estTokensIn) + ' · 出 ' + fmtTok(t.estTokensOut)],
+    ['对话调用', String(t.chatCalls || 0), '今日 ' + (td.chatCalls || 0) + ' 次'],
+    ['生成视频', String(t.videos || 0), '今日 ' + (td.videos || 0) + ' 条'],
+    ['生成图片', String(t.images || 0), '今日 ' + (td.images || 0) + ' 张'],
+    ['发布成功', String(t.publishes || 0), '今日 ' + (td.publishes || 0) + ' 次'],
+    ['成片总数', String((state.exports || []).length), '项目 ' + (state.projects || []).length + ' 个'],
+    ['生成失败率', failRate + '%', '失败 ' + (t.genFailed || 0) + ' 次'],
+  ];
+  const grid = $('dashStats');
+  if (grid) {
+    grid.innerHTML = '';
+    for (const [k, num, sub] of cards) {
+      const c = document.createElement('div');
+      c.className = 'stat-card';
+      c.innerHTML = '';
+      const kEl = document.createElement('div'); kEl.className = 'stat-k'; kEl.textContent = k;
+      const nEl = document.createElement('div'); nEl.className = 'stat-num'; nEl.textContent = num;
+      const sEl = document.createElement('div'); sEl.className = 'stat-sub'; sEl.textContent = sub;
+      c.appendChild(kEl); c.appendChild(nEl); c.appendChild(sEl);
+      grid.appendChild(c);
+    }
+  }
+  const ag = $('dashAgents');
+  if (ag) {
+    const entries = Object.entries(u.byAgent || {}).sort((a, b) => ((b[1].estTokensIn + b[1].estTokensOut) - (a[1].estTokensIn + a[1].estTokensOut)));
+    if (!entries.length) ag.innerHTML = '<p class="hint">还没有对话记录，跑一次智能成片或生成文案后这里就有数据。</p>';
+    else {
+      const max = Math.max(1, ...entries.map(([, v]) => v.estTokensIn + v.estTokensOut));
+      ag.innerHTML = '';
+      for (const [key, v] of entries) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:grid;grid-template-columns:110px 1fr 170px;gap:10px;align-items:center;padding:5px 0';
+        const nm = document.createElement('span'); nm.style.fontWeight = '600'; nm.textContent = AGENT_NAMES[key] || key;
+        const bar = document.createElement('div'); bar.className = 'agent-bar';
+        const fill = document.createElement('div'); fill.style.width = Math.round((v.estTokensIn + v.estTokensOut) / max * 100) + '%';
+        bar.appendChild(fill);
+        const tx = document.createElement('span'); tx.className = 'hint'; tx.textContent = v.calls + ' 次 · ' + fmtTok(v.estTokensIn + v.estTokensOut) + ' tok';
+        row.appendChild(nm); row.appendChild(bar); row.appendChild(tx);
+        ag.appendChild(row);
+      }
+    }
+  }
+  const di = $('dashInsights');
+  if (di) {
+    const ins = state.insights || { lessons: [] };
+    di.innerHTML = '';
+    if (!ins.lessons || !ins.lessons.length) {
+      di.innerHTML = '<p class="hint">还没有历史数据。跑完第一条智能成片后，这里会出现第一批经验。</p>';
+    } else {
+      for (const lsn of ins.lessons) {
+        const row = document.createElement('div');
+        row.className = 'proxy-row';
+        row.textContent = '· ' + lsn;
+        di.appendChild(row);
+      }
+      const meta = document.createElement('p');
+      meta.className = 'hint';
+      meta.textContent = '样本：生产 ' + (ins.runs || 0) + ' 条' + (ins.avgScore !== null && ins.avgScore !== undefined ? ' · 平均审片 ' + ins.avgScore + ' 分' : '') + (ins.shotSuccessRate !== null && ins.shotSuccessRate !== undefined ? ' · 镜头成功率 ' + ins.shotSuccessRate + '%' : '');
+      di.appendChild(meta);
+    }
+  }
+  const dp = $('dashPool');
+  if (dp) {
+    if (!poolCache.length) dp.innerHTML = '<p class="hint">账号池暂无数据（引擎未就绪或还没同步账号）。</p>';
+    else {
+      dp.innerHTML = '';
+      for (const a of poolCache) {
+        const row = document.createElement('div');
+        row.className = 'proxy-row';
+        const nm = document.createElement('span'); nm.style.fontWeight = '600'; nm.textContent = a.label || a.id;
+        const info = document.createElement('span'); info.className = 'hint';
+        const exp = a.expires_at ? new Date(a.expires_at * 1000).toLocaleString() : '—';
+        const ps = a.proxyStatus || {};
+        let health = '';
+        if (a.expires_at) {
+          const leftH = (a.expires_at * 1000 - Date.now()) / 3600000;
+          if (leftH < 0) health = ' · ⚠️ 会话已过期，请在账号小窗重新登录';
+          else if (leftH < 24) health = ' · ⚠️ 会话 ' + Math.max(1, Math.round(leftH)) + ' 小时后到期';
+        }
+        info.textContent = (a.enabled ? '启用' : '停用') + ' · 会话到期 ' + exp + (ps.exit_ip ? ' · 出口 ' + ps.exit_ip : ' · 未测出口') + health;
+        if (health) info.style.color = '#c0392b';
+        row.appendChild(nm); row.appendChild(info);
+        dp.appendChild(row);
+      }
+    }
+  }
+  const dd = $('dashDays');
+  if (dd) {
+    const days = Object.keys(u.byDay || {}).sort().slice(-14).reverse();
+    if (!days.length) dd.innerHTML = '<p class="hint">暂无按天记录。</p>';
+    else {
+      const tbl = document.createElement('table');
+      tbl.className = 'dash-table';
+      tbl.innerHTML = '<tr><th>日期</th><th>对话</th><th>Token 进</th><th>Token 出</th><th>视频</th><th>图片</th><th>发布</th></tr>';
+      for (const d of days) {
+        const v = u.byDay[d];
+        const tr = document.createElement('tr');
+        for (const cell of [d, v.chatCalls || 0, fmtTok(v.estTokensIn), fmtTok(v.estTokensOut), v.videos || 0, v.images || 0, v.publishes || 0]) {
+          const tdEl = document.createElement('td'); tdEl.textContent = cell; tr.appendChild(tdEl);
+        }
+        tbl.appendChild(tr);
+      }
+      dd.innerHTML = ''; dd.appendChild(tbl);
+    }
+  }
+}
+
 // ---------------- 发布分发 ----------------
+let pubFilter = 'all';
 const PUB_STATUS = { pending: '待发布', uploading: '发布中', done: '已发布', '需登录': '需登录', '待手动': '待手动确认', failed: '失败' };
 const PF_COLORS = { douyin: '#161823', kuaishou: '#FF4906', bilibili: '#00A1D6', xiaohongshu: '#FF2442', shipinhao: '#07C160', youtube: '#FF0000', tiktok: '#111111', baijiahao: '#2932E1', toutiao: '#F04142', fanqie: '#FF5E3A', weibo: '#E6162D', instagram: '#E1306C' };
 const PF_SHORT = { douyin: '抖', kuaishou: '快', bilibili: 'B', xiaohongshu: '红', shipinhao: '视', youtube: 'YT', tiktok: 'Tk', baijiahao: '百', toutiao: '头', fanqie: '番', weibo: '微', instagram: 'IG' };
@@ -675,10 +826,18 @@ function renderPublishes() {
       }
     }
   }
-  const tasks = state.publishes || [];
+  const allTasks = state.publishes || [];
+  const tasks = allTasks.filter((t) => {
+    if (!pubFilter || pubFilter === 'all') return true;
+    const sts = Object.values(t.platforms || {}).map((x) => x.status);
+    if (pubFilter === 'active') return sts.some((x) => x === 'pending' || x === 'uploading');
+    if (pubFilter === 'attention') return sts.some((x) => x === '需登录' || x === '待手动' || x === 'failed');
+    if (pubFilter === 'done') return sts.length > 0 && sts.every((x) => x === 'done');
+    return true;
+  });
   const badge = $('navPubCount');
   if (badge) {
-    const active = tasks.filter((t) => Object.values(t.platforms || {}).some((x) => x.status === 'pending' || x.status === 'uploading')).length;
+    const active = allTasks.filter((t) => Object.values(t.platforms || {}).some((x) => x.status === 'pending' || x.status === 'uploading')).length;
     badge.textContent = active; badge.classList.toggle('hidden', !active);
   }
   const box = $('publishList');
@@ -805,7 +964,7 @@ $('btnStartBatch').onclick = async () => {
   const lines = $('batchLines').value.split('\n').map((x) => x.trim()).filter(Boolean);
   if (!lines.length) return toast('先粘贴主题，一行一个', true);
   try {
-    await api('POST', '/api/batch', { lines, skillId: $('batchSkill').value || null, aspect: $('batchAspect').value });
+    await api('POST', '/api/batch', { lines, skillId: $('batchSkill').value || null, aspect: $('batchAspect').value, tts: $('batchTts').checked });
     toast('批量生产已开始，共 ' + lines.length + ' 条');
     showView('batch');
     refresh();
@@ -1046,7 +1205,7 @@ $('btnOpenPool').onclick = () => window.open(((state && state.settings.upstreamB
 
 $('btnSaveSettings').onclick = async () => {
   try {
-    await api('POST', '/api/settings', { upstreamBaseUrl: $('setBase').value, upstreamApiKey: $('setKey').value, exportsDir: $('setExportsDir').value.trim() });
+    await api('POST', '/api/settings', { upstreamBaseUrl: $('setBase').value, upstreamApiKey: $('setKey').value, exportsDir: $('setExportsDir').value.trim(), ttsVoice: $('setTtsVoice').value });
     $('setKey').value = '';
     $('settingsMsg').textContent = '已保存';
     toast('设置已保存'); refresh();
@@ -1202,6 +1361,62 @@ $('btnDelProject').onclick = async () => {
     await api('DELETE', `/api/projects/${p.id}`);
     currentId = null; refresh();
   }
+};
+function renderProjRefs(p) {
+  const box = $('projRefs');
+  if (!box) return;
+  box.innerHTML = '';
+  const refs = (p && p.refs) || [];
+  if (!refs.length) {
+    const h = document.createElement('span');
+    h.className = 'hint';
+    h.textContent = '参考素材：可上传人脸照片 / 做好的建模图 / 产品图 / 参考视频——生成时每镜自动带图锚定主体（视频自动抽首帧）。';
+    box.appendChild(h);
+    return;
+  }
+  for (const r of refs) {
+    const wrap = document.createElement('span');
+    wrap.style.cssText = 'position:relative;display:inline-block';
+    const img = document.createElement('img');
+    img.src = '/media/' + (r.frameFile || r.file);
+    img.style.cssText = 'width:64px;height:64px;object-fit:cover;border-radius:12px;border:2px solid rgba(212,146,42,.55)';
+    img.title = r.kind === 'video' ? '参考视频（已抽首帧）' : '参考图';
+    const del = document.createElement('button');
+    del.className = 'btn small danger';
+    del.textContent = '×';
+    del.style.cssText = 'position:absolute;top:-6px;right:-6px;border-radius:999px;padding:0 6px;line-height:1.4';
+    del.onclick = async () => { try { await api('DELETE', '/api/projects/' + p.id + '/refs/' + r.id); refresh(); } catch (e) { toast(e.message, true); } };
+    wrap.appendChild(img); wrap.appendChild(del);
+    box.appendChild(wrap);
+  }
+  const tip = document.createElement('span');
+  tip.className = 'hint';
+  tip.textContent = '已带 ' + refs.length + ' 张参考图，生成时自动锚定主体（人脸/建模/产品）。';
+  box.appendChild(tip);
+}
+$('refInput').onchange = async () => {
+  const p = currentProject();
+  const files = [...($('refInput').files || [])];
+  if (!p || !files.length) return;
+  for (const f of files) {
+    const ext = '.' + f.name.split('.').pop().toLowerCase();
+    const res = await fetch('/api/projects/' + p.id + '/refs', { method: 'POST', headers: { 'x-file-ext': ext }, body: f });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) { toast(j.error || '参考素材上传失败', true); continue; }
+    toast('参考素材已加入：' + (j.ref && j.ref.kind === 'video' ? '视频（已抽首帧）' : '图片'));
+  }
+  $('refInput').value = '';
+  refresh();
+};
+const projTtsEl = $('projTts');
+if (projTtsEl) projTtsEl.onchange = async () => {
+  const p = currentProject();
+  if (!p) return;
+  try {
+    await api('POST', '/api/projects/' + p.id + '/tts', { enabled: projTtsEl.checked });
+    toast(projTtsEl.checked ? '配音已开：导出时自动生成旁白' : '配音已关');
+    refresh();
+  } catch (e) { toast(e.message, true); }
 };
 $('bgmInput').onchange = async () => {
   const p = currentProject(); const f = $('bgmInput').files[0];

@@ -191,6 +191,12 @@ if (a < 0 || b <= a) throw new Error(who + ' 没有返回 JSON，原文前 200 �
 return parseJsonLoose(text.slice(a, b + 1), who);
 }
 
+function refNoteFor(project) {
+  const n = (project.refs || []).length;
+  if (!n) return '';
+  return '\n\n【参考图·重要】用户提供了 ' + n + ' 张参考图（可能是人脸照片、做好的建模图、产品图或参考视频首帧），生成时每镜都会带上这些图。要求：① 视觉圣经的人物/产品连戏锁必须锚定参考图——写明「与参考图为同一人物（或同一产品），外貌、发型、服装、面部特征以参考图为准」，禁止另行编造长相；② 分镜每镜 SUBJECT 开头带 "the same person as in the reference image"（产品则用 "the same product as in the reference image"），并逐字复用；③ 场景、动作、氛围照常创作，主体只认参考图。';
+}
+
 async function generateStoryboard(project, idea, skillId, onStage) {
 const { skills} = loadLibrary();
 const skill = skills.find((s) => s.id === skillId) || null;
@@ -198,28 +204,28 @@ const guide = skill? ('\n技能包「' + skill.name + '」要求：' + skill.scr
 const range = skill && skill.shotCount? skill.shotCount: [4, 6];
 
 // 1) 编剧
-const outline = await upstream.chat([
+const outline = await upstream.chatTagged('screenwriter', [
 { role: 'system', content: sysFor('screenwriter', SCREENWRITER_SYS)},
 { role: 'user', content: '想法：' + idea + '\n画幅：' + project.aspect + '（竖屏优先）\n节拍数：' + range[0] + '-' + range[1] + ' 个' + guide},
 ], 420000);
 
 if (onStage) onStage('美术 Agent 定视觉圣经中…');
 // 2) 美术：视觉圣经（连戏锁）
-const visualBible = await upstream.chat([
+const visualBible = await upstream.chatTagged('art', [
 { role: 'system', content: sysFor('art', ART_SYS)},
-{ role: 'user', content: '大纲：\n' + outline},
+{ role: 'user', content: '大纲：\n' + outline + refNoteFor(project)},
 ], 300000);
 
 if (onStage) onStage('分镜 Agent 拆镜头中…');
 // 3) 分镜
-const raw = await upstream.chat([
+const raw = await upstream.chatTagged('storyboard', [
 { role: 'system', content: sysFor('storyboard', STORYBOARD_SYS)},
-{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible},
+{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + refNoteFor(project)},
 ], 420000);
 
 let arr;
 try { arr = extractJsonArray(raw); } catch {
-const raw2 = await upstream.chat([
+const raw2 = await upstream.chatTagged('storyboard', [
 { role: 'system', content: sysFor('storyboard', STORYBOARD_SYS) },
 { role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + '\n\n注意：上一次输出的 JSON 无法解析。这次必须只输出严格合法的 JSON 数组：字符串内的英文引号一律用 \" 转义，字符串内禁止真实换行，不要尾随逗号。' },
 ], 420000);
@@ -239,7 +245,7 @@ return { outline, visualBible, shots, skillName: skill? skill.name: null};
 
 async function reviewStoryboard(outline, shots) {
 const text = shots.map((s, i) => '镜头' + (i + 1) + '（' + s.duration + 's）\n提示词：' + s.prompt + '\n字幕：' + (s.caption || '（无）')).join('\n\n');
-const raw = await upstream.chat([
+const raw = await upstream.chatTagged('reviewer', [
 { role: 'system', content: sysFor('reviewer', REVIEWER_SYS)},
 { role: 'user', content: '大纲：\n' + outline + '\n\n分镜：\n' + text},
 ], 300000);
@@ -255,7 +261,7 @@ async function editPlan(project) {
 const shots = project.shots.filter((s) => s.prompt || s.caption);
 if (!shots.length) throw new Error('项目里还没有镜头');
 const text = shots.map((s, i) => '镜头' + (i + 1) + '：' + s.duration + 's，字幕「' + (s.caption || '无') + '」，状态 ' + s.status).join('\n');
-const raw = await upstream.chat([
+const raw = await upstream.chatTagged('editor', [
 { role: 'system', content: sysFor('editor', EDITOR_SYS)},
 { role: 'user', content: '项目：' + project.title + '（画幅 ' + project.aspect + (project.bgmFile? '，已上传 BGM': '，无 BGM') + '）\n' + text},
 ], 300000);
@@ -278,7 +284,7 @@ at: Date.now(),
 }
 
 async function polishPrompt(text, aspect, duration) {
-const out = await upstream.chat([
+const out = await upstream.chatTagged('polisher', [
 { role: 'system', content: sysFor('polisher', POLISHER_SYS)},
 { role: 'user', content: '时长 ' + (duration || 5) + ' 秒，画幅 ' + (aspect || '9:16') + '。描述：' + text},
 ], 300000);
@@ -296,12 +302,12 @@ const PLANNER_SYS = [
 '3. strategy 要具体：例如「4 镜：华丽开场 → 元素递进 → 全景氛围 → 祝福落版」，禁止空话。',
 ].join('\n');
 
-async function planForTopic(idea, aspect) {
+async function planForTopic(idea, aspect, lessons) {
 const { skills } = loadLibrary();
 const list = skills.map((x) => x.id + '｜' + x.name + '｜' + (x.description || '')).join('\n');
-const raw = await upstream.chat([
+const raw = await upstream.chatTagged('planner', [
 { role: 'system', content: sysFor('planner', PLANNER_SYS) },
-{ role: 'user', content: '主题：' + idea + '\n画幅：' + (aspect || '9:16') + '\n可选技能包：\n' + list },
+{ role: 'user', content: '主题：' + idea + '\n画幅：' + (aspect || '9:16') + '\n可选技能包：\n' + list + (lessons || '') },
 ], 300000);
 const obj = extractJsonObject(raw, '导演策划 Agent');
 const skill = skills.find((x) => x.id === obj.skillId) || null;
@@ -342,15 +348,15 @@ if (shot.caption && shot.caption.length > max) shot.caption = shot.caption.slice
 return n;
 }
 
-async function optimizePrompts(project, visualBible) {
+async function optimizePrompts(project, visualBible, lessons) {
 const shots = project.shots.filter((s) => s.prompt);
 if (!shots.length) return 0;
 const { negatives } = loadLibrary();
 const negList = (negatives || []).slice(0, 12).map((x) => x.term || x.name || '').filter(Boolean).join(', ');
 const text = shots.map((s, i) => '镜头' + (i + 1) + '（' + s.duration + 's，字幕：' + (s.caption || '无') + '）\n' + s.prompt).join('\n\n');
-const raw = await upstream.chat([
+const raw = await upstream.chatTagged('prompteng', [
 { role: 'system', content: sysFor('prompteng', PROMPT_ENG_SYS) },
-{ role: 'user', content: '画幅：' + project.aspect + '\n视觉圣经：\n' + (visualBible || '（无）') + '\n负面词库参考：' + negList + '\n\n分镜列表：\n' + text },
+{ role: 'user', content: '画幅：' + project.aspect + '\n视觉圣经：\n' + (visualBible || '（无）') + '\n负面词库参考：' + negList + (lessons || '') + '\n\n分镜列表：\n' + text },
 ], 420000);
 return applyOptimized(project, extractJsonArray(raw));
 }
@@ -370,7 +376,7 @@ for (const [idx, list] of byShot) {
 const s = project.shots[idx - 1];
 parts.push('镜头' + idx + '（' + s.duration + 's，字幕：' + (s.caption || '无') + '）\n现提示词：' + s.prompt + '\n审片意见：' + list.map((x) => '问题：' + (x.problem || '') + '；改法：' + (x.fix || '')).join(' / '));
 }
-const raw = await upstream.chat([
+const raw = await upstream.chatTagged('prompteng', [
 { role: 'system', content: sysFor('prompteng', PROMPT_ENG_SYS) },
 { role: 'user', content: '画幅：' + project.aspect + '\n视觉圣经：\n' + (visualBible || '（无）') + '\n\n按审片意见定点修复这些镜头（i 用原镜头序号）：\n' + parts.join('\n\n') },
 ], 420000);
@@ -409,7 +415,7 @@ ep.coverText ? '封面字：' + ep.coverText : '',
 '画幅：' + ((project && project.aspect) || '9:16'),
 (project && project.shots && project.shots.length) ? '镜头字幕：' + project.shots.map((x) => x.caption || '').filter(Boolean).slice(0, 8).join(' / ') : '',
 ].filter(Boolean).join('\n');
-const raw = await upstream.chat([
+const raw = await upstream.chatTagged('pubcopy', [
 { role: 'system', content: sysFor('pubcopy', PUBCOPY_SYS) },
 { role: 'user', content: info + '\n\n需要文案的平台：' + names.join('、') },
 ], 300000);

@@ -45,7 +45,7 @@ async function runBatch(batchId) {
         const project = {
           id: store.uid('proj'), title: String(item.title || '批量视频').slice(0, 40),
           aspect: batch.aspect || '9:16', bgmFile: null, createdAt: Date.now(),
-          shots: [], agentLog: [], agentProgress: null, editPlan: null, transition: 'fade', decisions: [],
+          shots: [], agentLog: [], agentProgress: null, editPlan: null, transition: 'fade', decisions: [], tts: !!batch.tts, refs: [],
         };
         db.projects.unshift(project);
         store.save();

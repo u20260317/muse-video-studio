@@ -23,6 +23,7 @@
       <button class="navitem" data-view="library">🎞 成片库 <span id="navExportCount" class="navbadge hidden"></span></button>
       <button class="navitem" data-view="batch">📦 批量生产</button>
       <button class="navitem" data-view="publish">📤 发布分发 <span id="navPubCount" class="navbadge hidden"></span></button>
+      <button class="navitem" data-view="dashboard">📊 数据看板</button>
       <button class="navitem" data-view="accounts">👥 账号 <span id="navAccCount" class="navbadge hidden"></span></button>
       <button class="navitem" data-view="settings">⚙ 设置</button>
     </nav>
@@ -48,14 +49,17 @@
     <section id="view-studio" class="view">
       <div id="emptyStage" class="empty">← 先新建或选择一个项目</div>
       <div id="projectStage" class="hidden">
+        <div id="projRefs" class="row wrap" style="gap:8px;margin-bottom:6px"></div>
         <div class="row between wrap">
           <h2 id="projTitle"></h2>
           <div class="row">
             <span id="projAspect" class="pill"></span>
             <label class="btn small ghost file-label">🎵 上传 BGM<input id="bgmInput" type="file" accept=".mp3,.wav,.m4a,.ogg" hidden></label>
             <span id="bgmName" class="hint"></span>
+            <label class="btn small ghost file-label">🖼 参考素材<input id="refInput" type="file" accept="image/*,video/*" multiple hidden></label>
             <button id="btnGenAll" class="btn">⚡ 全部生成</button>
             <button id="btnEditPlan" class="btn">✂️ 剪辑方案</button>
+            <label class="chk" title="导出时用 TTS 把字幕读成旁白"><input type="checkbox" id="projTts"> 🔊 配音</label>
             <select id="projTransition" title="镜头之间的转场，成片时生效">
               <option value="">转场：无（硬切）</option>
               <option value="fade">转场：淡入淡出</option>
@@ -150,6 +154,7 @@
             <option value="16:9">16:9 横屏</option>
             <option value="1:1">1:1 方形</option>
           </select>
+          <label class="chk"><input type="checkbox" id="batchTts" checked> 🔊 生成配音（旁白）</label>
           <button id="btnStartBatch" class="btn primary">开始批量生产</button>
         </div>
         <p class="hint">成片自动进成片库。批量跑的时候也能同时在创作台手动做片，队列会自动排队。</p>
@@ -189,7 +194,36 @@
         <button id="btnCreatePublish" class="btn primary">创建发布任务</button>
         <p class="hint">国际平台（YouTube/TikTok）的发布窗口自动走系统代理；大陆平台直连。平台窗口没登录时任务会停在「需登录」，先去菜单「发布」打开窗口登录。</p>
       </div>
-      <div id="publishList" style="margin-top:14px"></div>
+      <div class="row" id="pubFilters" style="margin-top:14px">
+        <button class="btn small" data-pf2="all">全部</button>
+        <button class="btn small" data-pf2="active">进行中</button>
+        <button class="btn small" data-pf2="attention">待处理</button>
+        <button class="btn small" data-pf2="done">已完成</button>
+      </div>
+      <div id="publishList" style="margin-top:10px"></div>
+    </section>
+
+    <section id="view-dashboard" class="view hidden">
+      <h2 class="page-title">数据看板</h2>
+      <p class="hint">Token 与产量一屏看清：对话/生成/发布都按天记账。Token 是按文本量估算的近似值（引擎回传真实 usage 时自动用真实值）；Muse 账号本身的官方额度以 muse.ai 为准，这里看的是本软件的消耗节奏。</p>
+      <div id="dashStats" class="stat-grid"></div>
+      <div class="card" style="margin-top:14px">
+        <h3 style="margin-top:0">🤖 各 Agent 用量（累计）</h3>
+        <div id="dashAgents"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h3 style="margin-top:0">🧠 经验库（反馈回路）</h3>
+        <p class="hint">每次生产与发布的结果都会沉淀到这里，决策引擎下次自动调用：选包参考历史分、高频问题主动避坑、弱包回炉放宽轮数、问题平台提前预警。跑得越多，它越准。</p>
+        <div id="dashInsights"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h3 style="margin-top:0">👥 Muse 账号池</h3>
+        <div id="dashPool"></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h3 style="margin-top:0">📅 近 14 天</h3>
+        <div id="dashDays"></div>
+      </div>
     </section>
 
     <section id="view-accounts" class="view hidden">
@@ -219,6 +253,10 @@
             <label>上游地址 <input id="setBase" type="text" placeholder="http://127.0.0.1:18610"></label>
             <label>API Key <input id="setKey" type="password" placeholder="m2a_...（已自动生成，留空即可）"></label>
             <label>成片输出文件夹（留空 = 默认数据目录，可填如 D:\短剧成片）<input id="setExportsDir" type="text" placeholder="默认：数据目录下的 exports"></label>
+            <label>配音音色（TTS 旁白，导出时把字幕读出来）
+              <select id="setTtsVoice"></select>
+            </label>
+            <p class="hint" id="ttsHint">配音用微软 edge-tts 免费语音，需要联网；引擎首次启动时自动安装。项目里打开「🔊 配音」开关后，导出会自动生成旁白并压低原声/BGM。</p>
             <p id="upstreamHint" class="hint" style="color:#b57e1e"></p>
             <p id="upstreamStatus" class="hint" style="color:#2d664d"></p>
             <div class="row">

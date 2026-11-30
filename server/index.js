@@ -119,7 +119,7 @@ async function handleApi(req, res, parts) {
     const { upstreamApiKey, ...safeSettings } = db.settings;
     return send(res, 200, {
       settings: { ...safeSettings, upstreamApiKeySet: !!upstreamApiKey },
-      projects: db.projects, exports: db.exports, batches: db.batches || [], publishes: db.publishes || [], publishAccounts: db.publishAccounts || [], publishPlatforms: publishMod.PLATFORMS, appInfo: { exePath: process.env.MVS_EXE_PATH || '', mcpPath: process.env.MVS_MCP_PATH || '', version: require('../package.json').version }, env,
+      projects: db.projects, exports: db.exports, batches: db.batches || [], publishes: db.publishes || [], publishAccounts: db.publishAccounts || [], publishPlatforms: publishMod.PLATFORMS, usageStats: db.usageStats || null, insights: require('./insights').compute(db), tts: { available: require('./tts').available(), voices: require('./tts').VOICES }, appInfo: { exePath: process.env.MVS_EXE_PATH || '', mcpPath: process.env.MVS_MCP_PATH || '', version: require('../package.json').version }, env,
       upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
       upstreamStatus: readUpstreamStatus(),
       exportsDir: store.exportsDir(),
@@ -153,6 +153,7 @@ async function handleApi(req, res, parts) {
     if (typeof body.upstreamBaseUrl === 'string' && body.upstreamBaseUrl.trim()) db.settings.upstreamBaseUrl = body.upstreamBaseUrl.trim();
     if (typeof body.upstreamApiKey === 'string' && body.upstreamApiKey.trim()) db.settings.upstreamApiKey = body.upstreamApiKey.trim();
     if (typeof body.exportsDir === 'string') db.settings.exportsDir = body.exportsDir.trim().slice(0, 300);
+    if (typeof body.ttsVoice === 'string' && require('./tts').VOICES.some((v) => v.id === body.ttsVoice)) db.settings.ttsVoice = body.ttsVoice;
     if (body.agentPrompts && typeof body.agentPrompts === 'object') {
       const keys = agents.AGENT_DEFS.map((x) => x.key);
       const cur = { ...(db.settings.agentPrompts || {}) };
@@ -294,11 +295,17 @@ async function handleApi(req, res, parts) {
     const pf = d;
     if (!task.platforms[pf]) return send(res, 404, { error: '该任务没有这个平台' });
     const body = await readJson(req);
-    if (body.action === 'retry') task.platforms[pf] = { status: 'pending', note: '', at: Date.now() };
+    if (body.action === 'retry') task.platforms[pf] = { ...task.platforms[pf], status: 'pending', note: '', at: Date.now() };
     else {
+      const prevStatus = task.platforms[pf].status;
+      const wasDone = prevStatus === 'done';
+      if ((prevStatus === 'pending' || prevStatus === 'uploading') && ['done', '待手动', '需登录', 'failed'].includes(String(body.status || ''))) {
+        require('./insights').recordPublish(task.platforms[pf].platform || pf.split(':')[0], String(body.status));
+      }
       task.platforms[pf].status = String(body.status || task.platforms[pf].status).slice(0, 40);
       task.platforms[pf].note = String(body.note || '').slice(0, 300);
       task.platforms[pf].at = Date.now();
+      if (task.platforms[pf].status === 'done' && !wasDone) require('./usage').bump({ publishes: 1 });
     }
     store.save();
     return send(res, 200, { ok: true });
@@ -311,6 +318,7 @@ async function handleApi(req, res, parts) {
     const rec = {
       id: store.uid('batch'), createdAt: Date.now(), status: 'running',
       skillId: body.skillId || null, aspect: ['9:16', '16:9', '1:1'].includes(body.aspect) ? body.aspect : '9:16',
+      tts: !!body.tts,
       items: lines.map((t) => ({ id: store.uid('bit'), title: t.slice(0, 200), status: 'pending', projectId: null, exportFile: null, error: null })),
     };
     db.batches = db.batches || [];
@@ -344,7 +352,7 @@ async function handleApi(req, res, parts) {
     const body = await readJson(req);
     try {
       const out = await edit.exportTool(rec, String(body.tool || ''), body.params || {});
-      const labels = { thumbnail: '封面', loudnorm: '响度标准化', compress: '压缩版', trim: '裁剪', speed: '变速', flip: '翻转', rotate: '旋转', aspect: '转画幅', gif: 'GIF', audio: '音频', watermark: '水印', custom: '自定义' };
+      const labels = { thumbnail: '封面', loudnorm: '响度标准化', compress: '压缩版', trim: '裁剪', speed: '变速', flip: '翻转', rotate: '旋转', aspect: '转画幅', gif: 'GIF', audio: '音频', watermark: '水印', custom: '自定义', covertitle: '大字封面' };
       const toolLabel = labels[body.tool] || (String(body.tool).startsWith('grade-') ? '调色-' + String(body.tool).slice(6) : body.tool);
       const derived = {
         id: store.uid('exp'), projectId: rec.projectId,
@@ -385,6 +393,37 @@ async function handleApi(req, res, parts) {
       store.save();
       return send(res, 200, project);
     }
+    if (c === 'refs' && req.method === 'POST') {
+      const ext = (req.headers['x-file-ext'] || '').toLowerCase();
+      const imgExts = ['.jpg', '.jpeg', '.png', '.webp'];
+      const vidExts = ['.mp4', '.mov', '.webm'];
+      if (!imgExts.includes(ext) && !vidExts.includes(ext)) return send(res, 400, { error: '参考素材只支持图片（jpg/png/webp）或视频（mp4/mov/webm）' });
+      const buf = await readBody(req, 200 * 1024 * 1024);
+      const isVideo = vidExts.includes(ext);
+      const name = 'ref_' + project.id + '_' + store.uid('r') + ext;
+      const filePath = path.join(store.DATA_DIR, 'media', name);
+      fs.writeFileSync(filePath, buf);
+      const entry = { id: store.uid('ref'), file: name, kind: isVideo ? 'video' : 'image', frameFile: null, createdAt: Date.now() };
+      if (isVideo) {
+        const frameName = name.replace(/\.[^.]+$/, '_frame.jpg');
+        try { await edit.extractFrame(filePath, path.join(store.DATA_DIR, 'media', frameName), 0.5); entry.frameFile = frameName; }
+        catch { entry.frameFile = null; }
+      }
+      project.refs = project.refs || [];
+      project.refs.push(entry);
+      store.save();
+      return send(res, 200, { ok: true, ref: entry, refs: project.refs });
+    }
+    if (c === 'refs' && d && req.method === 'DELETE') {
+      project.refs = project.refs || [];
+      const entry = project.refs.find((x) => x.id === d);
+      if (entry) {
+        for (const f of [entry.file, entry.frameFile]) if (f) { try { fs.unlinkSync(path.join(store.DATA_DIR, 'media', f)); } catch {} }
+        project.refs = project.refs.filter((x) => x.id !== d);
+      }
+      store.save();
+      return send(res, 200, { ok: true, refs: project.refs });
+    }
     if (c === 'bgm' && req.method === 'POST') {
       const ext = (req.headers['x-file-ext'] || '.mp3').toLowerCase();
       if (!['.mp3', '.wav', '.m4a', '.ogg'].includes(ext)) return send(res, 400, { error: 'BGM 只支持 mp3/wav/m4a/ogg' });
@@ -415,6 +454,12 @@ async function handleApi(req, res, parts) {
         exportAfter: body.exportAfter !== false,
       });
       return send(res, 200, { ok: true, started });
+    }
+    if (c === 'tts' && req.method === 'POST') {
+      const body = await readJson(req);
+      project.tts = !!body.enabled;
+      store.save();
+      return send(res, 200, { ok: true, tts: project.tts });
     }
     if (c === 'transition' && req.method === 'POST') {
       const body = await readJson(req);

@@ -42,6 +42,7 @@ async function pump() {
     await processShot(shotId);
   } catch (e) {
     setShot(shotId, { status: 'failed', error: String(e.message || e), updatedAt: Date.now() });
+    require('./usage').bump({ genFailed: 1 });
   } finally {
     running = false;
     pump();
@@ -55,6 +56,18 @@ async function processShot(shotId) {
   setShot(shotId, { status: 'generating', error: null, progress: 0, updatedAt: Date.now() });
 
   const refs = [];
+  // 项目参考素材（人脸/建模图/产品/参考视频首帧）：每镜生成都带上，锚定主体
+  for (const r of (project.refs || [])) {
+    const f = r.frameFile || r.file;
+    if (!f) continue;
+    const p = path.join(store.DATA_DIR, 'media', f);
+    if (fs.existsSync(p)) {
+      const ext = path.extname(p).slice(1).toLowerCase();
+      const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
+      refs.push('data:' + mime + ';base64,' + fs.readFileSync(p).toString('base64'));
+    }
+    if (refs.length >= 4) break;
+  }
   if (shot.refShotId) {
     const ref = findShot(shot.refShotId);
     if (ref && ref.shot.mediaFile) {
@@ -80,6 +93,7 @@ async function processShot(shotId) {
         const file = shotId + '.webp';
         await upstream.downloadMedia(url, path.join(store.DATA_DIR, 'media', file));
         setShot(shotId, { status: 'done', mediaFile: file, progress: 100, updatedAt: Date.now() });
+        require('./usage').bump({ images: 1 });
         return;
       }
       if (st.status === 'failed') throw new Error('上游图片生成失败：' + JSON.stringify(st.error || st).slice(0, 300));
@@ -105,6 +119,7 @@ async function processShot(shotId) {
       const file = shotId + '.mp4';
       await upstream.downloadMedia(url, path.join(store.DATA_DIR, 'media', file));
       setShot(shotId, { status: 'done', mediaFile: file, progress: 100, updatedAt: Date.now() });
+      require('./usage').bump({ videos: 1 });
       return;
     }
     if (st.status === 'failed') throw new Error('上游视频生成失败：' + JSON.stringify(st.error || st).slice(0, 300));

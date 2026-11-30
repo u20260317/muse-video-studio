@@ -228,6 +228,13 @@ async function startUpstreamInBackground(py, key) {
     if (code !== 0) { logLine(logFile, 'pip install failed finally: ' + code); setUpstreamStatus('failed', '装引擎依赖失败：多半是网络连不上软件源。开着代理重启应用再试，或点「刷新日志」把日志截图给我。'); return; }
     fs.writeFileSync(depsMarker, 'ok');
   }
+  // 配音依赖 edge-tts（尽力装，失败不挡引擎启动，导出时自动跳过配音）
+  const ttsMarker = path.join(runtime, '.tts_done');
+  if (!fs.existsSync(ttsMarker)) {
+    const tc = await runAndLog(venvPy, ['-m', 'pip', 'install', '--timeout', '60', 'edge-tts'], { cwd: runtime, env: childEnv }, logFile);
+    if (tc === 0) { try { fs.writeFileSync(ttsMarker, 'ok'); } catch {} }
+    else logLine(logFile, 'edge-tts install failed (TTS 配音暂不可用): ' + tc);
+  }
   setUpstreamStatus('starting', '依赖就绪，正在启动引擎…');
   const chromiumPath = detectChromiumPath();
   if (chromiumPath) logLine(logFile, 'chromium for engine: ' + chromiumPath);
@@ -276,6 +283,7 @@ function startServer() {
       MVS_UPSTREAM_STATUS_FILE: upstreamStatusFile(),
       MVS_SYSTEM_PROXY: systemProxyUrl() || '',
       MVS_EXE_PATH: process.execPath,
+      MVS_VENV_PY: process.platform === 'win32' ? path.join(upstreamRuntimeDir(), '.venv', 'Scripts', 'python.exe') : path.join(upstreamRuntimeDir(), '.venv', 'bin', 'python'),
       MVS_MCP_PATH: app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked', 'mcp', 'server.js') : path.join(__dirname, '..', 'mcp', 'server.js'),
       MVS_UPSTREAM_LOG_FILES: [path.join(app.getPath('userData'), 'upstream-setup.log'), path.join(app.getPath('userData'), 'upstream.log')].join(path.delimiter),
     },
