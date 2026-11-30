@@ -291,6 +291,13 @@ async function exportProject(project, editCfg) {
 
     const filters = [];
     let vLabel = '0:v';
+    // 统一调色：多次生成的镜头色调天然不齐，导出时按剪辑方案统一一遍，全片像一部片
+    const gradeName = (plan && plan.grade) || 'none';
+    const GRADE_FILTERS = {
+      warm: 'eq=saturation=1.09:gamma=1.03:brightness=0.01,colorbalance=rs=0.05:gs=0.01:bs=-0.05',
+      clean: 'eq=saturation=1.05:contrast=1.04:brightness=0.01',
+    };
+    if (GRADE_FILTERS[gradeName]) { filters.push('[0:v]' + GRADE_FILTERS[gradeName] + '[vgrade]'); vLabel = '[vgrade]'; }
     let subFit = null;
     if (n) {
       const jinfo = await probe(joined).catch(() => null);
@@ -303,7 +310,7 @@ async function exportProject(project, editCfg) {
       fs.writeFileSync(assPath, built.ass, 'utf8');
       subFit = { fontSize: built.fontSize, maxLineRatio: built.maxLineRatio };
       const esc = assPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
-      filters.push(`[0:v]subtitles='${esc}'[vsub]`);
+      filters.push(`${vLabel === '0:v' ? '[0:v]' : vLabel}subtitles='${esc}'[vsub]`);
       vLabel = '[vsub]';
     }
     let aLabel = '0:a';
@@ -314,7 +321,8 @@ async function exportProject(project, editCfg) {
       aLabel = '[aout]';
     }
     // TTS 配音：项目开了配音就逐镜合成旁白，按镜头起点对齐混入（原声/BGM 自动压低）
-    if (project.tts) {
+    const audioMode = (plan && plan.audioMode) || 'narrate';
+    if (project.tts && audioMode !== 'native') {
       try {
         const tts = require('./tts');
         if (tts.available() && narrOffsets.length) {
@@ -335,7 +343,8 @@ async function exportProject(project, editCfg) {
               nextIdx++;
             }
             const duckSrc = aLabel.startsWith('[') ? aLabel : '[' + aLabel + ']';
-            filters.push(`${duckSrc}volume=0.45[ducked]`);
+            const duckVol = audioMode === 'ambience' ? 0.35 : 0.22;
+            filters.push(`${duckSrc}volume=${duckVol}[ducked]`);
             filters.push(`[ducked]${labels.join('')}amix=inputs=${labels.length + 1}:duration=first:normalize=0[aout2]`);
             aLabel = '[aout2]';
           }
@@ -366,6 +375,7 @@ async function exportProject(project, editCfg) {
     }
     const expectedDur = segs.reduce((a, sg) => a + (sg.duration || 0), 0) - (useXfade ? TD * (segs.length - 1) : 0);
     const qc = await qcCheck(outPath, info.duration, info.hasAudio, { expectedDur, subFit, endCardSec: (plan && plan.endCard) ? 2.5 : 0 });
+    qc.audioMode = audioMode; qc.grade = gradeName;
     return { file: outName, srtFile: srtName, coverFile: coverName, duration: info.duration, shotsUsed: shots.length, qc };
   } finally {
     try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}

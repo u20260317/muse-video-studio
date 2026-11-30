@@ -59,7 +59,7 @@ function sysFor(key, dflt) {
 
 const SHOT_FORMULA = '[DURATION + ASPECT RATIO]. [SUBJECT] performs [VISIBLE ACTION] in [SETTING].\n' +
 'Camera: [FRAMING + MOVE]. Beats: [TIMED ACTIONS].\n' +
-'Audio: [DIALOGUE + FOLEY + AMBIENCE]. Preserve: [IDENTITY / PRODUCT / LAYOUT].\n' +
+'Audio: [DIALOGUE in Mandarin Chinese only, no English speech + FOLEY + AMBIENCE]. Preserve: [IDENTITY / PRODUCT / LAYOUT].\n' +
 'Avoid: [FAILURE MODES].';
 
 /* ---------------- 编剧 Agent ---------------- */
@@ -87,7 +87,8 @@ const ART_SYS = [
 '3. 全片质感一句：影像风格（如 cinematic realism, soft film grain）+ 色彩基调。抽象情绪词禁止出现，必须翻译成可视化成因（不写 sad，写 shoulders slumped, gaze lowered）。',
 '4. 若题材是 3D 或动画风格，额外给一段「风格前言」：一句英文渲染风短语（如 Pixar-style 3D render, glossy materials / Isometric low-poly diorama, soft matte clay render），它和连戏锁同级——每个镜头必须逐字复用，锁住全片的世界观与渲染质感。',
 '5. 全片画面纯净：画面里不出现任何文字、字幕、标题、水印、logo（字幕由后期统一叠加），视觉圣经里不要安排任何带文字的元素（招牌、书本、屏幕文字都不行）。',
-'输出格式四段：人物连戏锁（每人一行：中文名 = 英文短语）/ 场景风格（每场景一行）/ 全片质感（一行）/ 风格前言（仅 3D 与动画题材时输出，一行）。只输出视觉圣经本身。',
+'6. 定一个「视觉母题」：一个能贯穿全片每一镜的具体物件或色彩符号（如一束粉色花束、一盏红灯笼、一枚红色福字挂件），分镜每一镜都要让它入画或以同色系呼应——这是观众一眼认出「是同一条片子」的锚点。',
+'输出格式五段：人物连戏锁（每人一行：中文名 = 英文短语）/ 场景风格（每场景一行）/ 全片质感（一行）/ 视觉母题（一行：中文名 = 英文短语）/ 风格前言（仅 3D 与动画题材时输出，一行）。只输出视觉圣经本身。',
 ].join('\n');
 
 /* ---------------- 分镜 Agent（摄影 + 声音 + 特效规范） ---------------- */
@@ -100,7 +101,8 @@ SHOT_FORMULA,
 ' · SUBJECT 必须逐字复用视觉圣经里的人物连戏锁短语，一个词都不许改；SETTING 带上场景风格短语的核心词。',
 ' · Camera 只选一种运镜，景别与情绪匹配（升温用缓推，特写给关键道具/表情，交代关系用过肩）。',
 ' · Beats 按时间顺序写 2-3 个动作节拍，动作要有物理反馈（重量、惯性、碰撞后的停顿），复杂动作拆成先后两拍。',
-' · Audio 写三层：对白（与字幕一致）、标志性拟音（转折点给一个）、环境底噪；音乐只写进入/退出点。',
+' · Audio 写三层：对白（中文普通话，与中文字幕逐字一致，禁止英文对白、英文歌词）、标志性拟音（转折点给一个）、环境底噪；音乐只写进入/退出点且只写 instrumental。',
+' · 衔接设计：全片一条视觉线索贯穿——同一主角（连戏锁逐字复用）或视觉圣经的视觉母题必须在每一镜入画/呼应；相邻镜头在场景逻辑、色调、光线方向上要顺接（室内暖光禁止无理由跳到冷调无关外景），每镜 SETTING 里写明与上一镜的承接关系（同场景延续 / 同主体换景 / 母题蒙太奇），让剪辑点落在动作或视线承接处。',
 ' · Avoid 至少 3 个具体失败模式，必须包含 no text, no captions, no subtitles, no watermark（画面里绝不出现文字/字幕/水印，字幕由后期叠加），其余从这些里挑贴合本镜的：extra fingers, distorted face, morphing outfit, floating objects, extra people, warped logo, speed ramping。',
 '- "caption"：中文字幕台词或旁白，字数不超过 duration 乘以 4（对白估时）；无台词写画面关键词短句。',
 '- "duration"：只能是 5、6、8、10 之一（秒）。',
@@ -121,6 +123,8 @@ const REVIEWER_SYS = [
 '5. 镜头语言：每镜是否只有一种主要运镜？景别有无变化（全片同景别记 issue）。',
 '6. 声音：每镜 Audio 是否三层齐全（对白/拟音/环境）？缺层记 issue。',
 '7. 物理与失败模式：Beats 有无物理反馈？Avoid 是否具体（写了至少 2 个）？缺失记 issue。',
+'8. 衔接：相邻镜头是否同主体或同母题贯穿？场景/色调/光线无理由跳变、每镜各讲各的记 issue。',
+'9. 语言：对白是否中文普通话且与字幕逐字一致？出现英文对白或英文歌词记 issue。',
 '没有问题的项不要硬凑；score 与 issues 数量要匹配（90+ 必须几乎无硬伤）。',
 ].join('\n');
 
@@ -137,13 +141,15 @@ SHOT_FORMULA,
 const EDITOR_SYS = [
 '你是短剧剪辑师，信条是「节奏即完播率」：钩子不拖、信息不断、结尾留钩。',
 '根据项目的镜头列表（时长+字幕）给出可直接落地的剪辑方案，严格只输出 JSON 对象，不要其他文字：',
-'{"summary":"一句话剪辑思路","pace":"节奏评价与调整建议","subtitle":{"fontSize":字幕字号(真实像素,竖屏1080宽填52-64),"marginV":距底边距(真实像素,竖屏填110-150)},"bgmVolume":0到0.5的小数,"coverShot":最适合当封面的镜头序号,"title":"发到YouTube的标题(带钩子,30字内)","endCard":"结尾引导语(引导评论或追更,20字内)","notes":[{"shot":序号,"note":"该镜剪辑提示"}]}',
+'{"summary":"一句话剪辑思路","pace":"节奏评价与调整建议","subtitle":{"fontSize":字幕字号(真实像素,竖屏1080宽填52-64),"marginV":距底边距(真实像素,竖屏填110-150)},"bgmVolume":0到0.5的小数,"coverShot":最适合当封面的镜头序号,"title":"发到YouTube的标题(带钩子,30字内)","endCard":"结尾引导语(引导评论或追更,20字内)",\"audioMode\":\"声音策略:narrate旁白主导/ambience氛围点缀/native镜头原声\",\"grade\":\"统一调色:warm暖调/clean清爽/none不调\","notes":[{"shot":序号,"note":"该镜剪辑提示"}]}',
 '',
 '1. 总时长超过 60 秒要在 pace 里点名可压缩的镜头；第 1 镜超过 6 秒且非强钩子要提示风险。',
 '2. 字幕：字号与边距都是成片的真实像素。对白密集选小字号（46-52），台词稀疏选大字号（56-64）；marginV 避开 Shorts 底部标题区，竖屏建议 110-150。',
 '3. bgmVolume：对白为主 0.10-0.18，氛围/无对白 0.22-0.32。',
 '4. coverShot 选表情最强、冲突最明确的一镜。',
 '5. title 必须带悬念或反差，禁止剧透结局；endCard 引导评论（提问式最佳）。',
+'6. audioMode：祝福/口播类有旁白解说选 narrate（旁白主导、镜头原声压到很低，避免原声里的杂语和旁白打架）；氛围片、旁白只是点缀选 ambience；剧情对白片选 native（用镜头原声对白，不叠旁白）。',
+'7. grade：多镜头素材来自多次生成，色调天然不齐，必须选统一调色让全片像一部片：喜庆温情选 warm，现代清爽选 clean，只有素材色调本来就高度一致才选 none。',
 ].join('\n');
 
 // 模型输出的 JSON 经常坏在三处：字符串里有没转义的英文引号（台词最常见）、
@@ -317,6 +323,8 @@ bgmVolume: clamp(obj.bgmVolume, 0, 0.5, 0.18),
 coverShot: Math.round(clamp(obj.coverShot, 1, shots.length, 1)),
 title: String(obj.title || '').slice(0, 60),
 endCard: String(obj.endCard || '').slice(0, 40),
+audioMode: ['narrate', 'ambience', 'native'].includes(obj.audioMode) ? obj.audioMode : 'narrate',
+grade: ['warm', 'clean', 'none'].includes(obj.grade) ? obj.grade : 'none',
 notes: Array.isArray(obj.notes)? obj.notes: [],
 at: Date.now(),
 };
@@ -370,6 +378,7 @@ const PROMPT_ENG_SYS = [
 '5. Audio 三层齐全：对白（与字幕一致）/标志性拟音/环境底噪。',
 '6. 只优化表达，不改剧情、不改主体、不改字幕含义；抽象情绪词翻译成可视化动作表情。',
 '7. 若给了「审片意见」：优先按 fix 定点修复对应镜头，其余镜头只做常规优化。',
+'8. 语言与衔接：对白一律中文普通话、与字幕逐字一致，禁止英文对白与英文歌词（音乐只写 instrumental）；每镜保留与上一镜的承接元素（同主体连戏锁 / 视觉母题 / 同色调光线），不许把衔接优化断。',
 ].join('\n');
 
 function applyOptimized(project, arr) {

@@ -459,7 +459,7 @@ async function handleApi(req, res, parts) {
     const p = {
       id: store.uid('proj'), title: (body.title || '未命名短剧').slice(0, 80),
       aspect: ['9:16', '16:9', '1:1'].includes(body.aspect) ? body.aspect : '9:16',
-      bgmFile: null, createdAt: Date.now(), shots: [],
+      bgmFile: null, createdAt: Date.now(), shots: [], transition: 'fade',
     };
     db.projects.unshift(p); store.save();
     return send(res, 201, p);
