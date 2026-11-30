@@ -101,5 +101,5 @@
     "dist:win": "electron-builder --win",
     "server": "node server/index.js"
   },
-  "version": "0.4.2"
+  "version": "0.4.3"
 }
