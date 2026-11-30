@@ -54,7 +54,7 @@ function detectProxyEnv() {
   if (process.platform === 'win32') {
     try {
       const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
-      const q = (name) => spawnSync('reg', ['query', key, '/v', name], { encoding: 'utf8', timeout: 8000 });
+      const q = (name) => spawnSync('reg', ['query', key, '/v', name], { encoding: 'utf8', timeout: 8000, windowsHide: true });
       const en = String((q('ProxyEnable') || {}).stdout || '');
       const sv = String((q('ProxyServer') || {}).stdout || '');
       const mSv = sv.match(/ProxyServer\s+REG_SZ\s+(\S+)/);
@@ -76,7 +76,7 @@ function findPython() {
     : [['python3', []], ['python', []]];
   for (const [cmd, pre] of candidates) {
     try {
-      const r = spawnSync(cmd, [...pre, '-c', 'import sys; print(sys.version_info[0]*100+sys.version_info[1])'], { encoding: 'utf8', timeout: 15000 });
+      const r = spawnSync(cmd, [...pre, '-c', 'import sys; print(sys.version_info[0]*100+sys.version_info[1])'], { encoding: 'utf8', timeout: 15000, windowsHide: true });
       const v = parseInt(String(r.stdout || '').trim(), 10);
       if (r.status === 0 && v >= 310) return { cmd, pre, version: v };
     } catch {}
@@ -121,7 +121,7 @@ function ensureUpstreamFiles() {
 
 function runAndLog(cmd, args, opts, logFile) {
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     p.stdout.on('data', (d) => logLine(logFile, String(d).trim()));
     p.stderr.on('data', (d) => logLine(logFile, String(d).trim()));
     p.on('error', () => resolve(-1));
@@ -156,7 +156,7 @@ function detectChromiumPath() {
     for (const exe of ['chrome.exe', 'chromium.exe', 'msedge.exe']) {
       for (const hive of ['HKLM', 'HKCU']) {
         try {
-          const r = spawnSync('reg', ['query', hive + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\' + exe, '/ve'], { encoding: 'utf8', timeout: 8000 });
+          const r = spawnSync('reg', ['query', hive + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\' + exe, '/ve'], { encoding: 'utf8', timeout: 8000, windowsHide: true });
           const m = String((r && r.stdout) || '').match(/REG_SZ\s+(.+)/);
           if (m) { const pth = m[1].trim(); if (fs.existsSync(pth)) return pth; }
         } catch {}
@@ -217,6 +217,7 @@ async function startUpstreamInBackground(py, key) {
     cwd: runtime,
     env: { ...childEnv, MUSE2API_KEY: key, MUSE2API_HOST: '127.0.0.1', MUSE2API_PORT: String(UPSTREAM_PORT), ...(chromiumPath ? { MUSE2API_CHROMIUM: chromiumPath } : {}) },
     stdio: ['ignore', outLog, outLog],
+    windowsHide: true,
   });
   upstreamProc.on('exit', (code) => setUpstreamStatus('exited', '引擎进程已退出（code ' + code + '），点「刷新日志」看引擎日志定位。'));
   if (process.platform === 'win32' && !chromiumPath) {
@@ -275,7 +276,7 @@ function waitForServer(timeoutMs) {
 function killTree(proc) {
   if (!proc) return;
   try {
-    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     else proc.kill();
   } catch {}
 }

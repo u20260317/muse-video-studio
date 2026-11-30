@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.1 (2026-11-30)
+- 修复：Windows 下引擎进程会弹出一个黑色控制台窗口——所有子进程 spawn 统一加 windowsHide（引擎、pip、注册表查询、taskkill），黑框不再出现
+
+
 ## v0.4.0 (2026-11-30)
 - 修复：引擎找不到浏览器导致「Chromium 启动失败」（502）——引擎自带探测只认 Program Files 下的 Chrome，本版在桌面壳层扩大探测（用户目录安装的 Chrome/Chromium、Edge、注册表 App Paths），并把路径通过 MUSE2API_CHROMIUM 传给引擎；菜单「上游 → 选择浏览器程序」可手动指定任意浏览器 exe 并自动重启引擎
 - GUI 大改版：渐变标题与按钮、毛玻璃顶栏、状态呼吸灯、卡片阴影与悬停、定制滚动条、毛玻璃弹窗与提示条
