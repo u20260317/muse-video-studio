@@ -145,15 +145,50 @@ const EDITOR_SYS = [
 '5. title 必须带悬念或反差，禁止剧透结局；endCard 引导评论（提问式最佳）。',
 ].join('\n');
 
+// 模型输出的 JSON 经常坏在三处：字符串里有没转义的英文引号（台词最常见）、
+// 字符串里有真实换行、数组/对象末尾多一个逗号。严格解析失败时先自动修复再解析。
+function repairJson(text) {
+let out = '';
+let inStr = false;
+for (let i = 0; i < text.length; i++) {
+const ch = text[i];
+if (!inStr) {
+if (ch === '"') inStr = true;
+out += ch;
+continue;
+}
+if (ch === '\\') { out += ch + (text[i + 1] || ''); i++; continue; }
+if (ch === '"') {
+// 字符串内的引号若后面不是 , } ] : 之一，就不是结束引号，是内容里的引号 → 转义保留
+let j = i + 1;
+while (j < text.length && /\s/.test(text[j])) j++;
+const nx = text[j];
+if (j >= text.length || nx === ',' || nx === '}' || nx === ']' || nx === ':') { inStr = false; out += ch; }
+else out += '\\"';
+continue;
+}
+if (ch === '\n') { out += '\\n'; continue; }
+if (ch === '\r') { out += '\\r'; continue; }
+if (ch === '\t') { out += '\\t'; continue; }
+out += ch;
+}
+return out.replace(/,\s*([}\]])/g, '$1');
+}
+function parseJsonLoose(slice, who) {
+try { return JSON.parse(slice); } catch {}
+try { return JSON.parse(repairJson(slice)); } catch (e) {
+throw new Error(who + ' 返回的 JSON 格式损坏（自动修复后仍无法解析：' + String(e.message || e).slice(0, 120) + '），请重试一次');
+}
+}
 function extractJsonArray(text) {
 const a = text.indexOf('['), b = text.lastIndexOf(']');
 if (a < 0 || b <= a) throw new Error('分镜 Agent 没有返回 JSON 数组，原文前 200 字：' + text.slice(0, 200));
-return JSON.parse(text.slice(a, b + 1));
+return parseJsonLoose(text.slice(a, b + 1), '分镜 Agent');
 }
 function extractJsonObject(text, who) {
 const a = text.indexOf('{'), b = text.lastIndexOf('}');
 if (a < 0 || b <= a) throw new Error(who + ' 没有返回 JSON，原文前 200 字：' + text.slice(0, 200));
-return JSON.parse(text.slice(a, b + 1));
+return parseJsonLoose(text.slice(a, b + 1), who);
 }
 
 async function generateStoryboard(project, idea, skillId, onStage) {
@@ -182,7 +217,14 @@ const raw = await upstream.chat([
 { role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible},
 ], 420000);
 
-const arr = extractJsonArray(raw);
+let arr;
+try { arr = extractJsonArray(raw); } catch {
+const raw2 = await upstream.chat([
+{ role: 'system', content: sysFor('storyboard', STORYBOARD_SYS) },
+{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + '\n\n注意：上一次输出的 JSON 无法解析。这次必须只输出严格合法的 JSON 数组：字符串内的英文引号一律用 \" 转义，字符串内禁止真实换行，不要尾随逗号。' },
+], 420000);
+arr = extractJsonArray(raw2);
+}
 const shots = arr.filter((s) => s && s.prompt).slice(0, 10).map((s) => ({
 prompt: String(s.prompt).slice(0, 2000),
 caption: String(s.caption || '').slice(0, 60),
