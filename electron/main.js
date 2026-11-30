@@ -242,7 +242,7 @@ async function startUpstreamInBackground(py, key) {
   const outLog = fs.openSync(path.join(app.getPath('userData'), 'upstream.log'), 'a');
   upstreamProc = spawn(venvPy, ['-m', 'uvicorn', 'app:app', '--host', '127.0.0.1', '--port', String(UPSTREAM_PORT)], {
     cwd: runtime,
-    env: { ...childEnv, MUSE2API_KEY: key, MUSE2API_HOST: '127.0.0.1', MUSE2API_PORT: String(UPSTREAM_PORT), ...(chromiumPath ? { MUSE2API_CHROMIUM: chromiumPath } : {}) },
+    env: { ...childEnv, MUSE2API_KEY: key, MUSE2API_HOST: '127.0.0.1', MUSE2API_PORT: String(UPSTREAM_PORT), MUSE2API_LOGIN_WAIT: '120', ...(chromiumPath ? { MUSE2API_CHROMIUM: chromiumPath } : {}) },
     stdio: ['ignore', outLog, outLog],
     windowsHide: true,
   });

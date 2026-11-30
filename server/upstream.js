@@ -105,7 +105,7 @@ async function chat(messages, timeoutMs, tag) {
   // 给足时间（请求体 timeout 告诉引擎别先掐），平台侧超时后自动重试一次（页面已热，通常秒过）。
   const body = { model: 'muse-spark', messages, stream: false, timeout: 900 };
   let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const json = await req('POST', '/v1/chat/completions', body, timeoutMs || 300000);
       const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
@@ -118,8 +118,11 @@ async function chat(messages, timeoutMs, tag) {
       return content;
     } catch (e) {
       lastErr = e;
-      const isAbort = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || e)) || /Chromium 启动失败/.test(String(e.message || e)));
-      if (attempt === 0 && isAbort) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+      const emsg = String((e && e.message) || e);
+      // 瞬时类错误自动重试：平台超时、引擎浏览器冷启动、muse.ai 页面加载超时/网关超时、上游 502/503/504、连接重置
+      // 经代理时页面冷加载偶发慢一拍，重试时页面已热通常秒过；会话失效等确定性错误不在此列、立即抛出
+      const isTransient = e && (e.name === 'AbortError' || /abort/i.test(emsg) || /Chromium 启动失败/.test(emsg) || /页面加载超时/.test(emsg) || /页面网关连接超时/.test(emsg) || /上游 50[234]/.test(emsg) || /ECONNRESET|socket hang up|fetch failed/i.test(emsg));
+      if (attempt < 2 && isTransient) { await new Promise((r) => setTimeout(r, 3000 + attempt * 4000)); continue; }
       throw e;
     }
   }
