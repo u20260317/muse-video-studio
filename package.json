@@ -85,12 +85,17 @@
         "nsis",
         "portable"
       ]
-    }
+    },
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ]
   },
   "description": "Muse Video Studio — 一体化 AI 短剧创作台：内置 muse2api 引擎与 FFmpeg，分镜生成 + 多智能体编剧 + 自动成片（跨平台桌面 GUI）",
   "devDependencies": {
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "resedit": "^3.1.1"
   },
   "license": "MIT",
   "main": "electron/main.js",
@@ -101,7 +106,8 @@
     "dist:linux": "electron-builder --linux",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
-    "server": "node server/index.js"
+    "server": "node server/index.js",
+    "stamp:win": "node tools/stamp-icon.js"
   },
-  "version": "0.12.3"
+  "version": "0.12.4"
 }

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 68px; height: 68px; overflow: hidden; background: transparent; }
+  #ball {
+    position: absolute; inset: 4px; border-radius: 50%; cursor: pointer;
+    background: radial-gradient(circle at 35% 30%, #2c1650, #160a2a 70%);
+    border: 2px solid rgba(212, 175, 55, .9);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .55), 0 0 14px rgba(212, 175, 55, .35), inset 0 0 12px rgba(212, 175, 55, .25);
+    display: flex; align-items: center; justify-content: center;
+    transition: transform .15s ease;
+    -webkit-user-select: none; user-select: none;
+  }
+  #ball:hover { transform: scale(1.07); }
+  #ball img { width: 40px; height: 40px; pointer-events: none; }
+  #dot {
+    position: absolute; top: 3px; right: 3px; width: 13px; height: 13px; border-radius: 50%;
+    background: #3ddc84; border: 2px solid #160a2a; display: none;
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: .65; } }
+</style></head>
+<body>
+  <div id="ball" title="Muse Video Studio">
+    <img src="../web/icon.png" alt="">
+    <div id="dot"></div>
+  </div>
+<script>
+  const ball = document.getElementById('ball');
+  const dot = document.getElementById('dot');
+  let drag = null;
+  ball.addEventListener('pointerdown', (e) => {
+    drag = { sx: e.screenX, sy: e.screenY, moved: false };
+    ball.setPointerCapture(e.pointerId);
+    if (window.mvsBall) window.mvsBall.dragStart();
+  });
+  ball.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = e.screenX - drag.sx, dy = e.screenY - drag.sy;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (drag.moved && window.mvsBall) window.mvsBall.drag(dx, dy);
+  });
+  ball.addEventListener('pointerup', () => {
+    if (drag && window.mvsBall) {
+      if (!drag.moved) window.mvsBall.click();
+      window.mvsBall.dragEnd();
+    }
+    drag = null;
+  });
+  ball.addEventListener('contextmenu', (e) => { e.preventDefault(); if (window.mvsBall) window.mvsBall.menu(); });
+  async function poll() {
+    try {
+      const r = await fetch('http://127.0.0.1:8787/api/state');
+      const s = await r.json();
+      const busy = (s.batches || []).some((b) => b.status === 'running')
+        || (s.publishes || []).some((p) => ['pending', 'running', 'publishing'].includes(p.status))
+        || (s.projects || []).some((p) => (p.shots || []).some((sh) => sh.status === 'queued' || sh.status === 'generating'));
+      dot.style.display = busy ? 'block' : 'none';
+    } catch { dot.style.display = 'none'; }
+  }
+  poll(); setInterval(poll, 5000);
+</script>
+</body></html>

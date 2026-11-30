@@ -2,6 +2,7 @@
 let state = null;
 let library = null;
 let currentId = null;
+const openExports = new Set(); // 成片库：哪些卡片展开了详情（重渲染后保持）
 const $ = (id) => document.getElementById(id);
 
 function toast(msg, isErr) {
@@ -216,6 +217,29 @@ function render() {
       card.appendChild(q);
     }
     card.appendChild(sub);
+    // 生成进度条：所属项目还有镜头在排队/生成时显示，宽度锁在卡片内
+    const projOf = (state.projects || []).find((x) => x.id === ex.projectId);
+    if (projOf && (projOf.shots || []).length) {
+      const total = projOf.shots.length;
+      const active = projOf.shots.filter((s) => s.status === 'queued' || s.status === 'generating').length;
+      const done = projOf.shots.filter((s) => s.status === 'done').length;
+      if (active > 0) {
+        const pct = Math.max(2, Math.round((done / total) * 100));
+        const bar = document.createElement('div');
+        bar.className = 'exp-progress';
+        const fill = document.createElement('i');
+        fill.style.width = pct + '%';
+        bar.appendChild(fill);
+        const cap = document.createElement('div');
+        cap.className = 'exp-progress-cap';
+        cap.textContent = '生成中 ' + done + '/' + total + ' 镜头 · ' + pct + '%';
+        card.appendChild(bar);
+        card.appendChild(cap);
+      }
+    }
+    // 详情区（默认收起，点「详情」展开）：链接 + 全部成片工具都收纳在这里
+    const details = document.createElement('div');
+    details.className = 'exp-details';
     const links = document.createElement('div');
     links.className = 'row';
     if (ex.srtFile) {
@@ -228,7 +252,7 @@ function render() {
       ca.href = '/exports/' + ex.coverFile; ca.target = '_blank'; ca.textContent = '封面图'; ca.className = 'mini-link';
       links.appendChild(ca);
     }
-    if (links.children.length) card.appendChild(links);
+    if (links.children.length) details.appendChild(links);
     if (/\.mp4$/i.test(ex.file)) {
       const tools = document.createElement('div');
       tools.className = 'row wrap'; tools.style.marginTop = '6px';
@@ -287,7 +311,24 @@ function render() {
         toast('已带入发布页，勾选平台后点「创建发布任务」');
       };
       tools.appendChild(pubBtn);
-      card.appendChild(tools);
+      details.appendChild(tools);
+    }
+    if (details.children.length) {
+      const tgl = document.createElement('button');
+      tgl.className = 'btn small ghost exp-toggle';
+      const paint = () => {
+        const open = openExports.has(ex.id);
+        details.classList.toggle('hidden', !open);
+        tgl.textContent = open ? '收起 ▴' : '详情 · 工具 ▾';
+      };
+      tgl.onclick = (ev) => {
+        ev.stopPropagation();
+        if (openExports.has(ex.id)) openExports.delete(ex.id); else openExports.add(ex.id);
+        paint();
+      };
+      paint();
+      card.appendChild(tgl);
+      card.appendChild(details);
     }
     grid.appendChild(card);
   }

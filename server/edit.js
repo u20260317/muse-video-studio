@@ -19,7 +19,7 @@ function bundledBin(name) {
   return null;
 }
 const FFMPEG = process.env.FFMPEG_PATH || bundledBin('ffmpeg') || 'ffmpeg';
-const FFPROBE = process.env.FFPROBE_PATH || bundledBin('ffprobe') || 'ffprobe';
+// ffprobe 已移除：probe() 改为解析 ffmpeg -i（见下方），包体积省约 80MB。
 
 function run(bin, args, timeoutMs) {
   return new Promise((resolve, reject) => {
@@ -100,12 +100,24 @@ function buildAss(events, w, h, opts) {
   return { ass, fontSize: fs, maxLineRatio: Math.round(maxRatio * 100) / 100 };
 }
 
+// 探测媒体信息：只用 ffmpeg -i 解析 stderr（包里不再带 ffprobe，省 80MB）。
+// 输出格式跨版本稳定：Duration 行 + Stream 行的 Video/Audio 与分辨率。
+// 注意不能用 run()：它失败时只留 stderr 尾部 800 字，会截断开头的 Duration 行；
+// 这里单独 execFile，无论退出码都拿完整 stderr。
 async function probe(file) {
-  const { stdout } = await run(FFPROBE, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file], 30000);
-  const info = JSON.parse(stdout);
-  const dur = parseFloat(info.format && info.format.duration) || 0;
-  const v = (info.streams || []).find((s) => s.codec_type === 'video');
-  return { duration: dur, width: v ? v.width : 0, height: v ? v.height : 0, hasAudio: (info.streams || []).some((s) => s.codec_type === 'audio') };
+  const text = await new Promise((resolve) => {
+    execFile(FFMPEG, ['-hide_banner', '-i', file], { timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout, stderr) => resolve(String(stderr || '') + String(stdout || '')));
+  });
+  const durM = text.match(/Duration:\s*(\d+):(\d+):([\d.]+)/);
+  const duration = durM ? (+durM[1]) * 3600 + (+durM[2]) * 60 + parseFloat(durM[3]) : 0;
+  let width = 0, height = 0;
+  const vLine = text.split('\n').find((ln) => /Stream #\d+:\d+.*:\s*Video:/.test(ln));
+  if (vLine) {
+    const dim = vLine.match(/(\d{2,5})x(\d{2,5})/);
+    if (dim) { width = +dim[1]; height = +dim[2]; }
+  }
+  return { duration, width, height, hasAudio: /Stream #\d+:\d+.*:\s*Audio:/.test(text) };
 }
 
 function canvas(aspect) {

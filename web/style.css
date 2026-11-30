@@ -156,12 +156,20 @@ body.sidebar-hidden #btnSidebarFloat { display: block; }
   background-size: 100% 230%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: var(--gold2);
   animation: goldFlow 7s ease-in-out infinite;
 }
-.export-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin-top: 12px; }
+/* 成片库：Pinterest 式瀑布流（CSS 多列，卡片高度各异自然错落，卡片不被列切断） */
+.export-grid { columns: 300px; column-gap: 14px; margin-top: 12px; }
 .export-card {
   border: 1px solid rgba(212, 175, 55, .35); border-radius: 10px; overflow: hidden;
   padding: 12px; background: rgba(13, 5, 25, .40);
   transition: transform .25s ease, box-shadow .25s ease;
+  break-inside: avoid; margin-bottom: 14px; width: 100%; box-sizing: border-box;
 }
+/* 卡内进度条：宽度锁死在卡片内容盒内，永不溢出 */
+.exp-progress { height: 6px; border-radius: 99px; background: rgba(212, 175, 55, .16); overflow: hidden; margin-top: 8px; max-width: 100%; box-sizing: border-box; }
+.exp-progress i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #a87f22, #f3d27a, #d4af37, #f9e7ae); background-size: 200% 100%; animation: goldFlow 2.4s linear infinite; transition: width .5s ease; }
+.exp-progress-cap { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.exp-toggle { width: 100%; margin-top: 9px; }
+.exp-details { margin-top: 9px; border-top: 1px dashed rgba(212, 175, 55, .28); padding-top: 9px; }
 .export-card:hover { transform: translateY(-3px); box-shadow: 0 14px 30px rgba(0, 0, 0, .55), 0 0 24px rgba(212, 175, 55, .22); }
 .export-card img.cover { width: 100%; border-radius: 8px; aspect-ratio: 16 / 9; object-fit: cover; background: #000; display: block; margin-bottom: 10px; border: 1px solid rgba(212, 175, 55, .25); }
 .export-title { color: var(--gold2); font-weight: 700; text-decoration: none; font-size: 14px; }

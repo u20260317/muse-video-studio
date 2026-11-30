@@ -1,49 +1,75 @@
-# 🎬 Muse Video Studio
+<div align="center">
 
-![version](https://img.shields.io/badge/version-0.11.1-0fa98a)
-![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-1a2138)
-![electron](https://img.shields.io/badge/Electron-33-47848f)
-![node](https://img.shields.io/badge/Node-20%2B-339933)
-![ffmpeg](https://img.shields.io/badge/FFmpeg-bundled-007808)
+<img src="docs/assets/banner.png" alt="Muse Video Studio" width="100%">
 
-**AI 视频创作与发布一体化平台**：一句话想法 → 虚拟剧组多智能体 + 决策引擎（带经验反馈回路，越用越准）→ Muse 视频生成 → FFmpeg 自动成片（拼接＋烧字幕＋混 BGM＋TTS 配音＋质检）→ 12 平台发布矩阵一键分发。短剧、祝福视频、带货、科普全品类通吃；支持参考图/人脸建模、批量生产（一行一个主题自动出片），适合抖音 / TikTok / YouTube Shorts 日更批量发布。全模块化架构，后期迭代只动对应模块。
+<img src="https://img.shields.io/badge/version-0.12.4-d4af37" alt="version">
+<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-1a2138" alt="platform">
+<img src="https://img.shields.io/badge/Electron-33-47848f" alt="electron">
+<img src="https://img.shields.io/badge/Node-20%2B-339933" alt="node">
+<img src="https://img.shields.io/badge/FFmpeg-bundled-007808" alt="ffmpeg">
+<img src="https://img.shields.io/badge/license-MIT-green" alt="license">
 
-桌面应用开箱即用：**muse2api 引擎、FFmpeg 全部内置**，双击打开自动准备环境、自动生成密钥、自动启动引擎，不用单独装服务、不用申请任何 API Key。
+**一句话想法 → 虚拟剧组多智能体 + 决策引擎（带经验反馈回路）→ Muse 视频生成 → FFmpeg 自动成片 → 12 平台发布矩阵**
+
+[功能亮点](#-功能亮点) · [界面预览](#-界面预览) · [快速开始](#-快速开始) · [设计文档](docs/README.md) · [更新日志](CHANGELOG.md) · [Releases](https://github.com/u20260317/muse-video-studio/releases)
+
+</div>
+
+短剧、祝福视频、带货、科普全品类通吃；支持参考图/人脸建模、批量生产（一行一个主题自动出片），适合抖音 / TikTok / YouTube Shorts 日更批量发布。全模块化架构，后期迭代只动对应模块——**先读 [设计文档](docs/README.md)，人或 AI 都能秒懂全局**。
+
+桌面应用开箱即用：**muse2api 引擎、FFmpeg 全部内置**，双击打开自动准备环境、自动生成密钥、自动启动引擎，不用单独装服务、不用申请任何 API Key。全部数据放在程序目录内（便携，不占 C 盘）。
 
 ## ✨ 功能亮点
 
-- **一体化桌面 App**（Electron）：内置 muse2api 引擎（自动建 Python 环境、装依赖，失败自动走系统代理/国内镜像），内置 FFmpeg/FFprobe 静态二进制
-- **虚拟剧组多智能体**：编剧（大纲＋3 秒钩子＋结尾悬念）→ 美术（视觉圣经/人物连戏锁/3D 风格前言）→ 分镜（六段式镜头公式）→ 审片（导演门禁打分）→ 剪辑 Agent（字幕样式/BGM 音量/封面帧/标题）
-- **116 条内置技能库**：题材技能包 ×7、提示词案例 ×10、剧组角色 ×8、运镜 ×12、负面词 ×10、FFmpeg 配方 ×12、Blender 3D 配方 ×15、调色预设 ×11、转场 ×11、标题钩子 ×14、字幕样式 ×6（出处见 `library/SOURCES.md`）
-- **自动成片**：镜头归一化 → 拼接 → SRT 字幕烧录 → BGM 混音 → 导出 MP4＋SRT；成片可一键截封面、响度标准化（-14 LUFS）、压缩、套调色预设
-- **多账号池**：账号在引擎管理面板统一导入，引擎自动轮换（应用菜单「上游 → 账号管理」应用内小窗打开）
+- **一体化桌面 App**（Electron）：内置 muse2api 引擎（自动建 Python 环境、装依赖），内置 FFmpeg；系统托盘 + 桌面悬浮球，后台生产不打扰
+- **虚拟剧组 9 个 Agent**：策划（选技能包）→ 编剧 → 美术（视觉圣经/连戏锁/视觉母题）→ 分镜（六段式公式）→ 审片门禁（打分回炉）→ 提示词工程师 → 剪辑（转场/字幕/声音策略/统一调色）→ 发布文案；每个 Agent 的系统提示词都可自定义
+- **决策引擎 + 经验反馈回路**：审片不过自动回炉、生成失败按类型自适应重试、历史战绩反哺下一次决策
+- **自动成片**：镜头归一化 → xfade 拼接 → 统一调色 → ASS 字幕烧录（真实像素字号，杜绝溢出）→ TTS 配音 + BGM 混音 → 片尾落版 → 五项质检（黑屏/静音/字幕适配/时长/音量）
+- **成片工具箱**：17 个工具（调色/裁剪/变速/转画幅/GIF/水印/大字封面…）+ Pinterest 式瀑布流成片库
+- **批量生产**：一行一个主题，全自动出片，适合日更
+- **12 平台发布矩阵**：抖音/快手/B站/小红书/视频号/百家号/头条号/番茄/微博 + YouTube/TikTok/Instagram；每平台多账号独立登录窗，AI 按平台写文案，支持定时发布
+- **技能库**：116+ 条内置（题材技能包/提示词/运镜/调色/转场/标题钩子/FFmpeg 配方…），用户可自定义增改；工作流（提示词+技能库）可导出/导入
+- **多账号池**：每账号独立登录窗、会话隔离、自动轮换，代理出口 IP/地区可见
+- **MCP 接入**：内置 MCP Server（7 个工具），Claude Desktop / Cursor 可直接驱动生产
+
+## 🖼 界面预览
+
+<div align="center">
+
+<img src="docs/assets/ui-create.jpg" alt="创作台" width="49%">
+<img src="docs/assets/ui-library.jpg" alt="成片库" width="49%">
+
+<img src="docs/assets/ui-batch.jpg" alt="批量生产" width="49%">
+<img src="docs/assets/ui-dash.jpg" alt="数据看板" width="49%">
+
+</div>
 
 ## 🧱 架构
 
 ```
-┌──────────────────────────────────────────────┐
-│ Electron 桌面壳                               │
-│  · 首启准备引擎（venv/依赖/密钥全自动）        │
-│  · 账号管理小窗（内嵌引擎管理面板）            │
-├──────────────────────────────────────────────┤
-│ 平台服务（纯 Node，零依赖，:8787）             │
-│  项目/分镜管理 · 生成队列 · 多智能体 · 技能库   │
-│  FFmpeg 成片管线（内置二进制）                 │
-├──────────────────────────────────────────────┤
-│ muse2api 引擎（内置，:18610）                 │
-│  把 muse.ai 封装成 OpenAI 兼容 API            │
-│  /v1/videos · /v1/images · /v1/chat          │
-└──────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────┐
+│ 界面层：Electron 桌面壳 / 浏览器 Web UI（同一套）   │
+├──────────────────────────────────────────────────┤
+│ 平台服务（纯 Node，零依赖，:8787）                 │
+│  多 Agent + 决策引擎 · 生成队列 · FFmpeg 成片管线  │
+│  发布矩阵 · 经验库 · MCP Server                   │
+├──────────────────────────────────────────────────┤
+│ muse2api 引擎（内置，:18610）                     │
+│  把 muse.ai 封装成 OpenAI 兼容 API                │
+│  /v1/videos · /v1/images · /v1/chat              │
+└──────────────────────────────────────────────────┘
 ```
+
+详细设计（模块职责、流水线、Agent 规则、剪辑/质检、发布、数据/API、踩坑清单）见 **[docs/](docs/README.md)**。
 
 ## 🚀 快速开始
 
 ### 桌面版（推荐）
 
-1. 从 Releases 下载对应平台的包，解压后双击 `Muse Video Studio`
+1. 从 [Releases](https://github.com/u20260317/muse-video-studio/releases) 下载对应版本解压，双击 `Muse Video Studio`
 2. 首次启动等右上角「上游」变绿（自动装引擎依赖，约 1–3 分钟）
 3. 菜单「上游 → 账号管理」导入 Muse 账号（**务必用小号**，见下方风险说明）
-4. 新建项目 → 输入一句话想法 → 「编剧＋分镜 一键生成」→「一键成片」
+4. 新建项目 → 输入一句话想法 → 「智能生产」一键出片
 
 环境要求：Python 3.11+、Chrome（引擎运行需要）。
 
@@ -55,21 +81,24 @@ cd muse-video-studio
 ./scripts/fetch-upstream.sh   # 拉取 muse2api 引擎到 upstream/muse2api
 npm install
 npm run app                   # 桌面版
-# 或只跑平台服务：./start.sh（Windows 用 start.bat），浏览器打开 http://127.0.0.1:8787
+# 或纯 Web 模式：./start-web.sh（Windows 用 start-web.bat），浏览器打开 http://127.0.0.1:8787
+# 无账号调试：node tools/mock-engine.js 起模拟上游，可跑通全链路（见 docs/07）
 ```
 
-打包：`npm run dist:win` / `dist:mac` / `dist:linux`（ FFmpeg 二进制放 `bin/<platform>-<arch>/`，见 `bin/` 说明）。
+打包：`npm run dist:win` / `dist:mac` / `dist:linux`；Windows 打包后需跑 `node tools/stamp-icon.js` 盖图标（原因见 docs/07 踩坑清单）。
 
 ## 📁 目录结构
 
 | 目录 | 说明 |
 |---|---|
-| `electron/` | 桌面壳：引擎自启、密钥播种、账号管理窗、菜单 |
-| `server/` | 平台后端（纯 Node）：API、生成队列、多智能体、FFmpeg 管线 |
+| `electron/` | 桌面壳：引擎自启、账号小窗、发布执行器、托盘、悬浮球 |
+| `server/` | 平台后端（纯 Node）：API、决策引擎、多 Agent、生成队列、FFmpeg 管线 |
 | `web/` | 前端单页应用（原生 JS，无构建） |
-| `library/` | 技能库（JSON）：技能包/提示词/角色/运镜/FFmpeg/3D/调色/转场/标题/字幕 |
-| `upstream/` | muse2api 引擎（独立项目，`fetch-upstream.sh` 拉取，不在本仓库内） |
-| `scripts/` | 辅助脚本 |
+| `library/` | 技能库（JSON） |
+| `mcp/` | MCP Server |
+| `tools/` | 模拟上游（调试台）、exe 图标盖章工具 |
+| `docs/` | 设计文档（架构/流水线/Agent/剪辑质检/发布/数据API/开发指南） |
+| `upstream/` | muse2api 引擎（独立项目，`fetch-upstream.sh` 拉取） |
 
 ## ⚠️ 风险说明
 

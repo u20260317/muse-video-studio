@@ -4,7 +4,7 @@
 //   2. 自动生成 MUSE2API_KEY 并回填平台设置（用户不用手填）
 //   3. 启动上游（:18610）+ 平台服务（:8787，内置 FFmpeg）→ 窗口打开创作台
 // 生成引擎仍是 muse2api 的无头 Chrome，不做 Muse4AI 式内嵌会话自动化。
-const { app, BrowserWindow, Menu, shell, dialog, session } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, session, Tray, ipcMain, nativeImage, screen } = require('electron');
 const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -13,7 +13,16 @@ const crypto = require('crypto');
 
 const PORT = 8787;
 const UPSTREAM_PORT = 18610;
-const APP_ICON = path.join(__dirname, '..', 'web', 'icon.png');
+// 应用图标（莲花）：打包后 web/ 在 app.asar.unpacked 里，开发时在项目 web/ 下，两处都探。
+function appIconPath() {
+  const candidates = app.isPackaged
+    ? [path.join(process.resourcesPath, 'app.asar.unpacked', 'web', 'icon.png'),
+       path.join(process.resourcesPath, 'app.asar', 'web', 'icon.png'),
+       path.join(__dirname, '..', 'web', 'icon.png')]
+    : [path.join(__dirname, '..', 'web', 'icon.png')];
+  for (const p of candidates) { try { if (fs.existsSync(p)) return p; } catch {} }
+  return candidates[candidates.length - 1];
+}
 const BASE = 'http://127.0.0.1:' + PORT;
 let serverProc = null;
 let upstreamProc = null;
@@ -343,10 +352,22 @@ function killTree(proc) {
 async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320, height: 880, minWidth: 980, minHeight: 640,
-    title: 'Muse Video Studio', backgroundColor: '#160a2a', icon: APP_ICON,
+    title: 'Muse Video Studio', backgroundColor: '#160a2a', icon: appIconPath(),
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
   mainWindow.on('closed', () => { mainWindow = null; });
+  // 关闭/最小化 → 收进系统托盘（后台的生成、发布、引擎继续跑），托盘菜单里可关掉这个行为
+  mainWindow.on('close', (e) => {
+    if (!app.isQuitting && loadPrefs().closeToTray) {
+      e.preventDefault();
+      mainWindow.hide();
+      if (!loadPrefs().trayHintShown) {
+        loadPrefs().trayHintShown = true; savePrefs();
+        try { if (tray) tray.displayBalloon({ title: 'Muse Video Studio', content: '已收进系统托盘，生成和发布会在后台继续。双击托盘的莲花图标回到主窗口，右键托盘图标可以退出。' }); } catch {}
+      }
+    }
+  });
+  mainWindow.on('minimize', () => { if (loadPrefs().closeToTray) mainWindow.hide(); });
   await mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
     '<body style="background:#160a2a;color:#e6ebf2;font-family:sans-serif;padding:48px">' +
     '<h2 style="color:#f3d27a">🎬 Muse Video Studio</h2>' +
@@ -388,7 +409,7 @@ function openAdminWindow() {
   if (adminWindow && !adminWindow.isDestroyed()) { adminWindow.focus(); return; }
   adminWindow = new BrowserWindow({
     width: 1080, height: 760, minWidth: 720, minHeight: 520,
-    title: '账号管理 · muse2api（多账号池，引擎自动轮换）', backgroundColor: '#160a2a', icon: APP_ICON,
+    title: '账号管理 · muse2api（多账号池，引擎自动轮换）', backgroundColor: '#160a2a', icon: appIconPath(),
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
   adminWindow.setMenu(null);
@@ -416,7 +437,7 @@ function openAccountWindow(acc) {
   const win = new BrowserWindow({
     width: 1060, height: 780, minWidth: 700, minHeight: 520,
     title: '账号小窗 · ' + acc.label + '（登录 muse.ai 成功后会自动同步到账号池）',
-    backgroundColor: '#160a2a', icon: APP_ICON,
+    backgroundColor: '#160a2a', icon: appIconPath(),
     webPreferences: { session: session.fromPartition(accountPartition(acc.id)), contextIsolation: true, nodeIntegration: false },
   });
   win.setMenu(Menu.buildFromTemplate([
@@ -697,7 +718,7 @@ function getPublishWindow(pf, accId) {
   if (r.intl && proxy) ses.setProxy({ proxyRules: proxy }).catch(() => {});
   else if (!r.intl) ses.setProxy({ mode: 'direct' }).catch(() => {});
   const win = new BrowserWindow({
-    width: 1180, height: 840, title: '发布 · ' + r.name, autoHideMenuBar: true, icon: APP_ICON,
+    width: 1180, height: 840, title: '发布 · ' + r.name, autoHideMenuBar: true, icon: appIconPath(),
     webPreferences: { partition, contextIsolation: true, nodeIntegration: false },
   });
   win.on('closed', () => { delete pubWins[wkey]; });
@@ -894,16 +915,106 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// ── 系统托盘 + 桌面悬浮球 ─────────────────────────────────────────────
+let tray = null;
+let ballWindow = null;
+let ballDragStart = null;
+let desktopPrefs = null;
+
+function prefsFile() { return path.join(app.getPath('userData'), 'desktop-prefs.json'); }
+function loadPrefs() {
+  if (desktopPrefs) return desktopPrefs;
+  try { desktopPrefs = JSON.parse(fs.readFileSync(prefsFile(), 'utf8')); } catch { desktopPrefs = {}; }
+  desktopPrefs = Object.assign({ closeToTray: true, ball: true, ballPos: null, trayHintShown: false }, desktopPrefs || {});
+  return desktopPrefs;
+}
+function savePrefs() { try { fs.writeFileSync(prefsFile(), JSON.stringify(desktopPrefs, null, 1)); } catch {} }
+
+function showMainWindow() {
+  if (!mainWindow) { createWindow(); return; }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function trayMenuTemplate() {
+  const prefs = loadPrefs();
+  return [
+    { label: '显示主窗口', click: showMainWindow },
+    { label: '打开 Web 界面', click: () => shell.openExternal(BASE) },
+    { type: 'separator' },
+    { label: '桌面悬浮球', type: 'checkbox', checked: !!prefs.ball, click: (mi) => { prefs.ball = mi.checked; savePrefs(); if (mi.checked) createBall(); else if (ballWindow) ballWindow.close(); } },
+    { label: '关闭时最小化到托盘', type: 'checkbox', checked: !!prefs.closeToTray, click: (mi) => { prefs.closeToTray = mi.checked; savePrefs(); } },
+    { type: 'separator' },
+    { label: '退出', click: () => { app.isQuitting = true; app.quit(); } },
+  ];
+}
+
+function createTray() {
+  if (tray) return;
+  try {
+    const img = nativeImage.createFromPath(appIconPath());
+    tray = new Tray(img.isEmpty() ? undefined : img.resize({ width: 20, height: 20 }));
+    tray.setToolTip('Muse Video Studio');
+    tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate()));
+    tray.on('click', showMainWindow);
+    tray.on('double-click', showMainWindow);
+  } catch (e) { console.log('[tray] 创建失败：' + e.message); }
+}
+function refreshTrayMenu() { if (tray) tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate())); }
+
+function createBall() {
+  if (ballWindow) { ballWindow.show(); return; }
+  const prefs = loadPrefs();
+  let pos = prefs.ballPos;
+  if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+    const wa = screen.getPrimaryDisplay().workArea;
+    pos = { x: wa.x + wa.width - 96, y: wa.y + wa.height - 240 };
+  }
+  ballWindow = new BrowserWindow({
+    width: 68, height: 68, x: Math.round(pos.x), y: Math.round(pos.y),
+    frame: false, transparent: true, resizable: false, movable: false,
+    alwaysOnTop: true, skipTaskbar: true, hasShadow: false,
+    title: 'Muse Video Studio 悬浮球',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'ball-preload.js') },
+  });
+  ballWindow.setAlwaysOnTop(true, 'screen-saver');
+  ballWindow.loadFile(path.join(__dirname, 'ball.html'));
+  ballWindow.on('closed', () => { ballWindow = null; });
+}
+
+ipcMain.on('ball:dragstart', () => {
+  if (!ballWindow) return;
+  const [x, y] = ballWindow.getPosition();
+  ballDragStart = { x, y };
+});
+ipcMain.on('ball:drag', (e, d) => {
+  if (!ballWindow || !ballDragStart || !d) return;
+  ballWindow.setPosition(Math.round(ballDragStart.x + (d.dx || 0)), Math.round(ballDragStart.y + (d.dy || 0)));
+});
+ipcMain.on('ball:dragend', () => {
+  if (!ballWindow) return;
+  const [x, y] = ballWindow.getPosition();
+  loadPrefs().ballPos = { x, y }; savePrefs();
+  ballDragStart = null;
+});
+ipcMain.on('ball:click', () => showMainWindow());
+ipcMain.on('ball:menu', () => {
+  if (!ballWindow) return;
+  Menu.buildFromTemplate(trayMenuTemplate()).popup({ window: ballWindow });
+  refreshTrayMenu();
+});
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
-  });
+  app.on('second-instance', () => { showMainWindow(); });
   app.whenReady().then(() => {
     buildMenu();
     createWindow();
+    createTray();
+    if (loadPrefs().ball) createBall();
     setInterval(() => { publishPoll(); }, 6000);
     app.on('activate', () => { if (!mainWindow) createWindow(); });
   });
@@ -912,5 +1023,8 @@ if (!gotLock) {
     killTree(serverProc); serverProc = null;
     killTree(upstreamProc); upstreamProc = null;
   });
-  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+  // 托盘模式下所有窗口关完也不退出（主窗口只是隐藏），只认托盘/菜单的「退出」
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' && !loadPrefs().closeToTray) app.quit();
+  });
 }
