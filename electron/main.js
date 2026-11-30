@@ -447,6 +447,7 @@ function buildMenu() {
       label: '文件',
       submenu: [
         { label: '打开数据目录', click: () => shell.openPath(dataDir()) },
+        { label: '打开成片文件夹', click: () => { let dir = path.join(dataDir(), 'exports'); try { const st = JSON.parse(fs.readFileSync(path.join(dataDir(), 'db.json'), 'utf8')).settings; if (st && typeof st.exportsDir === 'string' && st.exportsDir.trim()) dir = st.exportsDir.trim(); } catch {} try { fs.mkdirSync(dir, { recursive: true }); } catch {} shell.openPath(dir); } },
         { label: '打开上游日志', click: () => shell.openPath(path.join(app.getPath('userData'), 'upstream.log')) },
         { type: 'separator' },
         { label: '退出', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },

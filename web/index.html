@@ -25,6 +25,7 @@
   <p class="hint">muse2api 引擎<b>已经集成在这个软件里</b>，打开软件它就自己在后台启动，<b>不用你单独启动任何东西</b>。API Key 由软件自动生成并保存好，<b>不用申请、不用填</b>。你唯一要做的：等右上角「上游」变绿后，在菜单「上游 → 打开 muse2api 管理面板」里导入 Muse 小号。</p>
   <label>上游地址 <input id="setBase" type="text" placeholder="http://127.0.0.1:18610"></label>
   <label>API Key <input id="setKey" type="password" placeholder="m2a_...（已自动生成，留空即可）"></label>
+  <label>成片输出文件夹（留空 = 默认数据目录，可填如 D:\\短剧成片）<input id="setExportsDir" type="text" placeholder="默认：软件数据目录下的 exports"></label>
   <p id="upstreamHint" class="hint" style="color:#ffd166"></p>
   <p id="upstreamStatus" class="hint" style="color:#4fe3c1"></p>
   <div class="row">
@@ -53,6 +54,7 @@
     </div>
     <ul id="projectList" class="plist"></ul>
     <h3 style="margin-top:20px">成片导出</h3>
+    <div id="exportsDirHint" class="hint" style="margin:-4px 0 8px"></div>
     <ul id="exportList" class="plist"></ul>
   </aside>
 
@@ -83,6 +85,7 @@
           <button id="btnReview" class="btn">🔍 审片检查</button>
         </div>
         <p class="hint">虚拟剧组流水线：编剧 Agent 扩大纲 → 美术 Agent 定视觉圣经（连戏锁）→ 分镜 Agent 拆镜头 → 审片 Agent（导演）自动把关，结果直接落进分镜列表。走上游对话接口，需要先连通 muse2api。</p>
+      <div id="agentProgress" class="agent-progress hidden"></div>
         <pre id="aiOutline" class="outline hidden"></pre>
       </div>
       <div id="shotList"></div>

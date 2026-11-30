@@ -133,7 +133,7 @@ if (a < 0 || b <= a) throw new Error(who + ' 没有返回 JSON，原文前 200 �
 return JSON.parse(text.slice(a, b + 1));
 }
 
-async function generateStoryboard(project, idea, skillId) {
+async function generateStoryboard(project, idea, skillId, onStage) {
 const { skills} = loadLibrary();
 const skill = skills.find((s) => s.id === skillId) || null;
 const guide = skill? ('\n技能包「' + skill.name + '」要求：' + skill.screenwriterGuide): '';
@@ -145,12 +145,14 @@ const outline = await upstream.chat([
 { role: 'user', content: '想法：' + idea + '\n画幅：' + project.aspect + '（竖屏优先）\n节拍数：' + range[0] + '-' + range[1] + ' 个' + guide},
 ], 240000);
 
+if (onStage) onStage('美术 Agent 定视觉圣经中…');
 // 2) 美术：视觉圣经（连戏锁）
 const visualBible = await upstream.chat([
 { role: 'system', content: ART_SYS},
 { role: 'user', content: '大纲：\n' + outline},
 ], 180000);
 
+if (onStage) onStage('分镜 Agent 拆镜头中…');
 // 3) 分镜
 const raw = await upstream.chat([
 { role: 'system', content: STORYBOARD_SYS},

@@ -115,7 +115,7 @@ async function exportProject(project, editCfg) {
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const outName = project.id + '_' + stamp + '.mp4';
-    const outPath = path.join(store.DATA_DIR, 'exports', outName);
+    const outPath = path.join(store.exportsDir(), outName);
 
     const args = ['-y', '-i', joined];
     const hasBgm = project.bgmFile && fs.existsSync(path.join(store.DATA_DIR, 'uploads', project.bgmFile));
@@ -146,7 +146,7 @@ async function exportProject(project, editCfg) {
     let srtName = null;
     if (n) {
       srtName = outName.replace(/\.mp4$/, '.srt');
-      fs.writeFileSync(path.join(store.DATA_DIR, 'exports', srtName), srtContent, 'utf8');
+      fs.writeFileSync(path.join(store.exportsDir(), srtName), srtContent, 'utf8');
     }
     const info = await probe(outPath);
     // 剪辑方案指定了封面镜：从成片对应位置截一帧当封面
@@ -157,7 +157,7 @@ async function exportProject(project, editCfg) {
         let offset = 0.4;
         for (let i = 0; i < idx; i++) offset += segs[i].duration;
         coverName = outName.replace(/\.mp4$/, '_cover.jpg');
-        await run(FFMPEG, ['-y', '-ss', String(offset), '-i', outPath, '-frames:v', '1', '-q:v', '3', path.join(store.DATA_DIR, 'exports', coverName)], 60000);
+        await run(FFMPEG, ['-y', '-ss', String(offset), '-i', outPath, '-frames:v', '1', '-q:v', '3', path.join(store.exportsDir(), coverName)], 60000);
       } catch { coverName = null; }
     }
     return { file: outName, srtFile: srtName, coverFile: coverName, duration: info.duration, shotsUsed: shots.length };
@@ -168,22 +168,22 @@ async function exportProject(project, editCfg) {
 
 // 成片后处理工具（FFmpeg 技能库的可执行子集）：封面截取 / 响度标准化 / 压缩分享版
 async function exportTool(rec, tool) {
-  const src = path.join(store.DATA_DIR, 'exports', rec.file);
+  const src = path.join(store.exportsDir(), rec.file);
   if (!fs.existsSync(src)) throw new Error('成片文件不存在');
   const base = rec.file.replace(/\.mp4$/i, '');
   if (tool === 'thumbnail') {
     const out = base + '_cover.jpg';
-    await run(FFMPEG, ['-y', '-ss', '1', '-i', src, '-frames:v', '1', '-q:v', '3', path.join(store.DATA_DIR, 'exports', out)], 60000);
+    await run(FFMPEG, ['-y', '-ss', '1', '-i', src, '-frames:v', '1', '-q:v', '3', path.join(store.exportsDir(), out)], 60000);
     return { file: out, isImage: true };
   }
   if (tool === 'loudnorm') {
     const out = base + '_loud.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-af', 'loudnorm=I=-14:TP=-1:LRA=11', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', path.join(store.DATA_DIR, 'exports', out)], 20 * 60 * 1000);
+    await run(FFMPEG, ['-y', '-i', src, '-af', 'loudnorm=I=-14:TP=-1:LRA=11', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
     return { file: out, isImage: false };
   }
   if (tool === 'compress') {
     const out = base + '_720p.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-vf', 'scale=720:-2:force_original_aspect_ratio=decrease', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', path.join(store.DATA_DIR, 'exports', out)], 20 * 60 * 1000);
+    await run(FFMPEG, ['-y', '-i', src, '-vf', 'scale=720:-2:force_original_aspect_ratio=decrease', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
     return { file: out, isImage: false };
   }
   if (tool.startsWith('grade-')) {
@@ -196,7 +196,7 @@ async function exportTool(rec, tool) {
     } catch {}
     if (!vf) throw new Error('未知调色预设：' + id);
     const out = base + '_grade-' + id + '.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', path.join(store.DATA_DIR, 'exports', out)], 20 * 60 * 1000);
+    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
     return { file: out, isImage: false };
   }
   throw new Error('未知工具：' + tool);

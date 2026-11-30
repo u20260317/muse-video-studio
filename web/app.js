@@ -211,7 +211,17 @@ function render() {
   const epb = $('editPlanBox');
   if (p.editPlan) { epb.textContent = formatEditPlan(p.editPlan); epb.classList.remove('hidden'); }
   else { epb.classList.add('hidden'); epb.textContent = ''; }
-  $('projAspect').textContent = p.aspect + (p.aspect === '9:16' ? ' · Shorts' : '');
+  const apEl = $('agentProgress');
+  if (apEl) {
+    if (p.agentProgress && p.agentProgress.stage) {
+      const secs = Math.max(0, Math.round((Date.now() - (p.agentProgress.startedAt || p.agentProgress.at)) / 1000));
+      apEl.textContent = '⏳ ' + p.agentProgress.stage + '（已 ' + secs + ' 秒 · 四个 Agent 轮流干活，整条约 1-2 分钟）';
+      apEl.classList.remove('hidden');
+    } else apEl.classList.add('hidden');
+  }
+  const edh = $('exportsDirHint');
+  if (edh && state.exportsDir) { edh.textContent = '📁 ' + state.exportsDir; edh.title = state.exportsDir; }
+    $('projAspect').textContent = p.aspect + (p.aspect === '9:16' ? ' · Shorts' : '');
   $('bgmName').textContent = p.bgmFile ? '已设置 BGM' : '';
 
   // 生成进度条
@@ -324,6 +334,7 @@ try { if (localStorage.getItem('mvs-sidebar') === 'hidden') document.body.classL
 
 function openSettings() {
   if (state) $('setBase').value = state.settings.upstreamBaseUrl || '';
+  if (state) $('setExportsDir').value = state.settings.exportsDir || '';
   $('settingsPanel').classList.remove('hidden');
   $('settingsBackdrop').classList.remove('hidden');
   refreshUpstreamLog();
@@ -363,7 +374,7 @@ $('btnRefreshLog').onclick = refreshUpstreamLog;
 })();
 $('btnSaveSettings').onclick = async () => {
   try {
-    await api('POST', '/api/settings', { upstreamBaseUrl: $('setBase').value, upstreamApiKey: $('setKey').value });
+    await api('POST', '/api/settings', { upstreamBaseUrl: $('setBase').value, upstreamApiKey: $('setKey').value, exportsDir: $('setExportsDir').value.trim() });
     $('setKey').value = '';
     $('settingsMsg').textContent = '已保存';
     toast('设置已保存'); refresh();

@@ -52,4 +52,12 @@ function uid(prefix) {
   return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
-module.exports = { load, save, uid, DATA_DIR };
+function exportsDir() {
+  load();
+  const d = db && db.settings && typeof db.settings.exportsDir === 'string' ? db.settings.exportsDir.trim() : '';
+  const dir = d || path.join(DATA_DIR, 'exports');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  return dir;
+}
+
+module.exports = { load, save, uid, DATA_DIR, exportsDir };

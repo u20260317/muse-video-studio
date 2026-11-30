@@ -104,6 +104,7 @@ async function handleApi(req, res, parts) {
       projects: db.projects, exports: db.exports, env,
       upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
       upstreamStatus: readUpstreamStatus(),
+      exportsDir: store.exportsDir(),
     });
   }
   if (a === 'upstream-log' && req.method === 'GET') {
@@ -118,6 +119,7 @@ async function handleApi(req, res, parts) {
     const body = await readJson(req);
     if (typeof body.upstreamBaseUrl === 'string' && body.upstreamBaseUrl.trim()) db.settings.upstreamBaseUrl = body.upstreamBaseUrl.trim();
     if (typeof body.upstreamApiKey === 'string' && body.upstreamApiKey.trim()) db.settings.upstreamApiKey = body.upstreamApiKey.trim();
+    if (typeof body.exportsDir === 'string') db.settings.exportsDir = body.exportsDir.trim().slice(0, 300);
     store.save();
     return send(res, 200, { ok: true });
   }
@@ -235,7 +237,12 @@ async function handleApi(req, res, parts) {
       const body = await readJson(req);
       if (!body.idea || !String(body.idea).trim()) return send(res, 400, { error: '先写一句话想法' });
       try {
-        const result = await agents.generateStoryboard(project, String(body.idea).slice(0, 500), body.skillId || null);
+        project.agentProgress = { stage: '编剧 Agent 扩写大纲中…', startedAt: Date.now(), at: Date.now() };
+        store.save();
+        const result = await agents.generateStoryboard(project, String(body.idea).slice(0, 500), body.skillId || null, (stage) => {
+          project.agentProgress = { stage, startedAt: (project.agentProgress && project.agentProgress.startedAt) || Date.now(), at: Date.now() };
+          store.save();
+        });
         const created = result.shots.map((s) => {
           const shot = {
             id: store.uid('shot'), prompt: s.prompt, caption: s.caption, kind: s.kind,
@@ -249,14 +256,20 @@ async function handleApi(req, res, parts) {
         project.agentLog.unshift({ at: Date.now(), idea: String(body.idea).slice(0, 200), skillName: result.skillName, outline: result.outline, visualBible: result.visualBible, shotsCreated: created.length });
         project.agentLog = project.agentLog.slice(0, 5);
         store.save();
+        project.agentProgress = { stage: '审片 Agent 把关中…', startedAt: (project.agentProgress && project.agentProgress.startedAt) || Date.now(), at: Date.now() };
+        store.save();
         let review = null;
         try { review = await agents.reviewStoryboard(result.outline, created); } catch {}
         if (review) {
           project.agentLog[0].review = review;
           store.save();
         }
+        project.agentProgress = null;
+        store.save();
         return send(res, 200, { ok: true, outline: result.outline, visualBible: result.visualBible, shots: created, review });
       } catch (err) {
+        project.agentProgress = null;
+        store.save();
         return send(res, 500, { error: 'AI 分镜失败：' + String(err.message || err) });
       }
     }
@@ -342,7 +355,7 @@ const server = http.createServer(async (req, res) => {
     const parts = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
     if (parts[0] === 'api') return await handleApi(req, res, ['', ...parts]);
     if (parts[0] === 'media' && parts[1]) return sendFile(res, path.join(store.DATA_DIR, 'media', path.basename(parts[1])));
-    if (parts[0] === 'exports' && parts[1]) return sendFile(res, path.join(store.DATA_DIR, 'exports', path.basename(parts[1])));
+    if (parts[0] === 'exports' && parts[1]) return sendFile(res, path.join(store.exportsDir(), path.basename(parts[1])));
     const rel = parts.length ? parts.join('/') : 'index.html';
     const filePath = path.join(WEB_DIR, rel);
     if (!filePath.startsWith(WEB_DIR)) return send(res, 403, 'forbidden');
