@@ -22,6 +22,7 @@
       <button class="navitem" data-view="studio">🎬 创作台</button>
       <button class="navitem" data-view="library">🎞 成片库 <span id="navExportCount" class="navbadge hidden"></span></button>
       <button class="navitem" data-view="batch">📦 批量生产</button>
+      <button class="navitem" data-view="publish">📤 发布分发 <span id="navPubCount" class="navbadge hidden"></span></button>
       <button class="navitem" data-view="accounts">👥 账号 <span id="navAccCount" class="navbadge hidden"></span></button>
       <button class="navitem" data-view="settings">⚙ 设置</button>
     </nav>
@@ -154,6 +155,30 @@
         <p class="hint">成片自动进成片库。批量跑的时候也能同时在创作台手动做片，队列会自动排队。</p>
       </div>
       <div id="batchList" style="margin-top:14px"></div>
+    </section>
+
+    <section id="view-publish" class="view hidden">
+      <h2 class="page-title">发布分发</h2>
+      <p class="hint">成片一键发多平台：抖音 / 快手 / B站 / 小红书 / 视频号 / YouTube / TikTok。每个平台用独立窗口登录（菜单「发布」里打开对应窗口登录一次，登录态会记住）。建好任务后执行器自动打开平台上传页、挂载视频、填标题简介并点发布；遇到登录、分区选择等必须人工的步骤，窗口会留给你接手，任务状态如实显示。</p>
+      <div class="card">
+        <h3 style="margin-top:0">新建发布任务</h3>
+        <label>成片
+          <select id="pubExport"></select>
+        </label>
+        <label>标题
+          <input id="pubTitle" type="text" placeholder="留空用剪辑方案的标题">
+        </label>
+        <label>简介
+          <textarea id="pubDesc" rows="3" placeholder="一句话介绍，标签会自动拼成 #话题"></textarea>
+        </label>
+        <label>标签（逗号分隔）
+          <input id="pubTags" type="text" placeholder="如：生日祝福,祝福视频,正能量">
+        </label>
+        <div id="pubPlatforms" class="row wrap" style="margin:8px 0"></div>
+        <button id="btnCreatePublish" class="btn primary">创建发布任务</button>
+        <p class="hint">国际平台（YouTube/TikTok）的发布窗口自动走系统代理；大陆平台直连。平台窗口没登录时任务会停在「需登录」，先去菜单「发布」打开窗口登录。</p>
+      </div>
+      <div id="publishList" style="margin-top:14px"></div>
     </section>
 
     <section id="view-accounts" class="view hidden">

@@ -18,6 +18,7 @@ function defaultDb() {
     batches: [],        // 批量生产任务 {id,skillId,aspect,status,items:[{id,title,status,projectId,exportFile,error}]}
     libraryCustom: [],  // 用户自定义素材库条目 {id, cat, item}
     libraryHidden: [],  // 预留：被隐藏的内置条目 key（cat#id或name）
+    publishes: [],      // 发布任务 {id,exportId,file,title,desc,tags,platforms:{pf:{status,note,at}},createdAt}
   };
 }
 
@@ -36,6 +37,7 @@ function load() {
     if (!db.batches) db.batches = [];
     if (!db.libraryCustom) db.libraryCustom = [];
     if (!db.libraryHidden) db.libraryHidden = [];
+    if (!db.publishes) db.publishes = [];
   } catch {
     db = defaultDb();
     persist();

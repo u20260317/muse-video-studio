@@ -551,6 +551,217 @@ async function removeAccountWindow(acc) {
   buildMenu();
 }
 
+// ================= 发布分发执行器 =================
+// 每个平台一个独立会话窗口（partition 隔离、登录态持久）。执行器轮询平台服务的待发任务：
+// 打开上传页 → CDP 挂载文件 → 等上传处理 → 填标题/简介/标签 → 点发布 → 侦测平台确认。
+// 任一步不确定就停在那里、窗口留给用户手动完成，状态如实回报（需登录 / 待手动）。
+const PUBLISH_RECIPES = {
+  douyin: { name: '抖音', intl: false, uploadUrl: 'https://creator.douyin.com/creator-micro/content/upload',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['input[placeholder*="标题"]', 'input[placeholder*="作品"]'],
+    descSel: ['[contenteditable="true"]', 'div[data-placeholder]'],
+    publishTexts: ['发布'], successTexts: ['发布成功'], successUrl: ['/content/manage'] },
+  kuaishou: { name: '快手', intl: false, titleInDesc: true, uploadUrl: 'https://cp.kuaishou.com/article/publish/video',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['textarea[placeholder*="描述"]'],
+    descSel: ['textarea[placeholder*="描述"]', '[contenteditable="true"]'],
+    publishTexts: ['发布'], successTexts: ['发布成功'], successUrl: [] },
+  bilibili: { name: '哔哩哔哩', intl: false, uploadUrl: 'https://member.bilibili.com/platform/upload/video/frame',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['input[placeholder*="标题"]'],
+    descSel: ['textarea[placeholder*="简介"]', '[contenteditable="true"]'],
+    publishTexts: ['立即投稿', '投稿'], successTexts: ['投稿成功'], successUrl: ['/upload-manager'] },
+  xiaohongshu: { name: '小红书', intl: false, uploadUrl: 'https://creator.xiaohongshu.com/publish/publish?from=homepage&target=video',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['input[placeholder*="标题"]'],
+    descSel: ['[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
+    publishTexts: ['发布'], successTexts: ['发布成功'], successUrl: [] },
+  shipinhao: { name: '视频号', intl: false, titleInDesc: true, uploadUrl: 'https://channels.weixin.qq.com/platform/post/create',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['[contenteditable="true"]'],
+    descSel: ['[contenteditable="true"]', 'div[data-placeholder]'],
+    publishTexts: ['发表', '发布'], successTexts: ['发表成功', '发布成功'], successUrl: [] },
+  youtube: { name: 'YouTube', intl: true, uploadUrl: 'https://studio.youtube.com/',
+    preClick: ['上传视频', '创建'],
+    fileSel: ['input[type="file"]', 'input[name="Filedata"]'],
+    titleSel: ['#textbox[aria-label*="title" i]', 'ytcp-social-suggestions-textbox #textbox', 'div#textbox[contenteditable="true"]'],
+    descSel: ['#textbox[aria-label*="description" i]', 'div#textbox[contenteditable="true"]'],
+    publishTexts: ['发布', 'PUBLISH'], successTexts: ['视频已发布', 'Video published'], successUrl: [] },
+  tiktok: { name: 'TikTok', intl: true, titleInDesc: true, uploadUrl: 'https://www.tiktok.com/upload',
+    fileSel: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
+    titleSel: ['[contenteditable="true"]'],
+    descSel: ['[contenteditable="true"]', 'div[data-text="true"]'],
+    publishTexts: ['发布', 'Post'], successTexts: ['已发布', 'Your video is being uploaded'], successUrl: [] },
+};
+const pubWins = {};
+let publishRunning = false;
+const pubSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function platformRequest(method, pathname, body) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : JSON.stringify(body);
+    const req = http.request({
+      host: '127.0.0.1', port: PORT, path: pathname, method,
+      headers: { 'Content-Type': 'application/json', ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) },
+      timeout: 15000,
+    }, (res) => {
+      let buf = '';
+      res.on('data', (d) => { buf += d; });
+      res.on('end', () => { try { resolve({ status: res.statusCode, json: JSON.parse(buf) }); } catch { resolve({ status: res.statusCode, json: null }); } });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('请求超时')));
+    if (data) req.write(data);
+    req.end();
+  });
+}
+async function pubReport(taskId, pf, status, note) {
+  try { await platformRequest('POST', '/api/publish/' + taskId + '/platform/' + pf, { status, note }); } catch {}
+}
+function getPublishWindow(pf) {
+  if (pubWins[pf] && !pubWins[pf].isDestroyed()) return pubWins[pf];
+  const r = PUBLISH_RECIPES[pf];
+  const partition = 'persist:mvs-pub-' + pf;
+  const ses = session.fromPartition(partition);
+  const proxy = (detectProxyEnv().HTTP_PROXY || '').trim();
+  if (r.intl && proxy) ses.setProxy({ proxyRules: proxy }).catch(() => {});
+  else if (!r.intl) ses.setProxy({ mode: 'direct' }).catch(() => {});
+  const win = new BrowserWindow({
+    width: 1180, height: 840, title: '发布 · ' + r.name, autoHideMenuBar: true,
+    webPreferences: { partition, contextIsolation: true, nodeIntegration: false },
+  });
+  win.on('closed', () => { delete pubWins[pf]; });
+  pubWins[pf] = win;
+  return win;
+}
+function openPublishWindow(pf, url) {
+  const win = getPublishWindow(pf);
+  win.loadURL(url || PUBLISH_RECIPES[pf].uploadUrl);
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+  return win;
+}
+async function pubEval(wc, expr) { try { return await wc.executeJavaScript(expr, true); } catch { return null; } }
+async function pubWaitLoad(win, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!win.webContents.isLoadingMainFrame()) return resolve(true);
+    const t = setTimeout(() => resolve(false), timeoutMs || 45000);
+    win.webContents.once('did-finish-load', () => { clearTimeout(t); resolve(true); });
+  });
+}
+async function pubSetFile(win, selectors, filePath) {
+  const wc = win.webContents;
+  for (const sel of selectors) {
+    const found = await pubEval(wc, '!!document.querySelector(' + JSON.stringify(sel) + ')');
+    if (!found) continue;
+    try {
+      if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+      await wc.debugger.sendCommand('DOM.enable');
+      const { result } = await wc.debugger.sendCommand('Runtime.evaluate', { expression: 'document.querySelector(' + JSON.stringify(sel) + ')', returnByValue: false });
+      if (!result || !result.objectId) continue;
+      const { nodeId } = await wc.debugger.sendCommand('DOM.requestNode', { objectId: result.objectId });
+      await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files: [filePath] });
+      await pubEval(wc, '(function(){var el=document.querySelector(' + JSON.stringify(sel) + ');if(el){el.dispatchEvent(new Event("change",{bubbles:true}));}return true;})()');
+      return true;
+    } catch {}
+  }
+  return false;
+}
+async function pubFill(win, selectors, text) {
+  const expr = '(function(){var sels=' + JSON.stringify(selectors) + ';var text=' + JSON.stringify(text) + ';' +
+    'for(var i=0;i<sels.length;i++){var el=document.querySelector(sels[i]);if(!el)continue;el.focus();' +
+    'if(el.isContentEditable){document.execCommand("selectAll",false,null);document.execCommand("insertText",false,text);}' +
+    'else{var proto=el.tagName==="TEXTAREA"?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;' +
+    'var setter=Object.getOwnPropertyDescriptor(proto,"value").set;setter.call(el,text);}' +
+    'el.dispatchEvent(new Event("input",{bubbles:true}));el.dispatchEvent(new Event("change",{bubbles:true}));return true;}return false;})()';
+  return !!(await pubEval(win.webContents, expr));
+}
+async function pubClickText(win, texts) {
+  const expr = '(function(){var texts=' + JSON.stringify(texts) + ';' +
+    'var els=Array.prototype.slice.call(document.querySelectorAll("button, [role=\\"button\\"], a")).filter(function(e){return e.offsetParent!==null&&!e.disabled;});' +
+    'for(var k=0;k<texts.length;k++){var t=texts[k];' +
+    'var hit=els.find(function(e){return e.textContent.trim()===t;})||els.find(function(e){var x=e.textContent.trim();return x.indexOf(t)>=0&&x.length<t.length+8;});' +
+    'if(hit){hit.click();return hit.textContent.trim();}}return null;})()';
+  return pubEval(win.webContents, expr);
+}
+async function runPublishTask(task, pf, exportsDir) {
+  const r = PUBLISH_RECIPES[pf];
+  if (!r) return;
+  const filePath = path.join(exportsDir, task.file);
+  if (!fs.existsSync(filePath)) { await pubReport(task.id, pf, 'failed', '成片文件不存在：' + task.file); return; }
+  const win = openPublishWindow(pf, r.uploadUrl);
+  const wc = win.webContents;
+  await pubReport(task.id, pf, 'uploading', '正在打开' + r.name + '上传页…');
+  await pubWaitLoad(win, 60000);
+  await pubSleep(3500);
+  const url = wc.getURL();
+  const headText = (await pubEval(wc, 'document.body ? document.body.innerText.slice(0, 1500) : ""')) || '';
+  if (/login|passport|signin|sign-in/i.test(url) || (/扫码登录|请先登录|登录后/.test(headText) && !/发布视频|上传视频/.test(headText))) {
+    await pubReport(task.id, pf, '需登录', '请在弹出的' + r.name + '窗口里完成登录，然后在本页点「重试」');
+    return;
+  }
+  if (r.preClick) { await pubClickText(win, r.preClick); await pubSleep(2500); }
+  const okFile = await pubSetFile(win, r.fileSel, filePath);
+  if (!okFile) {
+    const t2 = (await pubEval(wc, 'document.body ? document.body.innerText.slice(0, 1500) : ""')) || '';
+    if (/登录|扫码/.test(t2)) { await pubReport(task.id, pf, '需登录', '请在弹出的' + r.name + '窗口里完成登录，然后在本页点「重试」'); return; }
+    await pubReport(task.id, pf, '待手动', '没找到上传入口，窗口已打开，请手动选成片上传（' + filePath + '）');
+    return;
+  }
+  await pubReport(task.id, pf, 'uploading', '文件已挂载，等待平台上传/处理…');
+  const deadline = Date.now() + 12 * 60 * 1000;
+  let formReady = false;
+  while (Date.now() < deadline) {
+    await pubSleep(6000);
+    const stRaw = await pubEval(wc, '(function(){var t=document.body?document.body.innerText:"";var has=' + JSON.stringify(r.titleSel) + '.some(function(s){return !!document.querySelector(s);});var up=/上传中|正在上传|处理中/.test(t);return JSON.stringify({has:has,up:up});})()');
+    let st = null;
+    try { st = JSON.parse(stRaw || 'null'); } catch {}
+    if (st && st.has && !st.up) { formReady = true; break; }
+  }
+  if (!formReady) { await pubReport(task.id, pf, '待手动', '上传等待超时，窗口里会继续传，传完请手动填写并发布'); return; }
+  const tagLine = task.tags ? String(task.tags).split(/[,，、\s]+/).filter(Boolean).map((t) => '#' + t.replace(/^#/, '')).join(' ') : '';
+  let descFull = (task.desc || '') + (tagLine ? '\n' + tagLine : '');
+  if (r.titleInDesc) {
+    descFull = (task.title || '') + (descFull ? '\n' + descFull : '');
+  } else if (task.title) {
+    await pubFill(win, r.titleSel, String(task.title).slice(0, 100));
+  }
+  if (descFull.trim()) await pubFill(win, r.descSel, descFull);
+  await pubSleep(1200);
+  const clicked = await pubClickText(win, r.publishTexts);
+  if (!clicked) { await pubReport(task.id, pf, '待手动', '标题简介已填好，但没找到发布按钮，请在窗口里手动点发布'); return; }
+  await pubReport(task.id, pf, 'uploading', '已点发布，等待平台确认…');
+  const dl2 = Date.now() + 45000;
+  let confirmed = false;
+  while (Date.now() < dl2) {
+    await pubSleep(4000);
+    const u = wc.getURL();
+    if ((r.successUrl || []).some((f) => u.includes(f))) { confirmed = true; break; }
+    const t = (await pubEval(wc, 'document.body ? document.body.innerText.slice(0, 3000) : ""')) || '';
+    if ((r.successTexts || []).some((x) => t.includes(x))) { confirmed = true; break; }
+  }
+  if (confirmed) await pubReport(task.id, pf, 'done', '平台已确认发布');
+  else await pubReport(task.id, pf, '待手动', '已提交但未等到平台确认，请在窗口里确认发布状态');
+}
+async function publishPoll() {
+  if (publishRunning) return;
+  let data = null;
+  try { const r = await platformRequest('GET', '/api/publish/pending'); data = r.json; } catch { return; }
+  const tasks = (data && data.tasks) || [];
+  if (!tasks.length) return;
+  let exportsDir = path.join(dataDir(), 'exports');
+  try { const st = await platformRequest('GET', '/api/state'); if (st.json && st.json.exportsDir) exportsDir = st.json.exportsDir; } catch {}
+  for (const task of tasks) {
+    const pf = Object.keys(task.platforms || {}).find((k) => task.platforms[k].status === 'pending');
+    if (!pf) continue;
+    publishRunning = true;
+    try { await runPublishTask(task, pf, exportsDir); }
+    catch (e) { await pubReport(task.id, pf, 'failed', String((e && e.message) || e).slice(0, 200)); }
+    finally { publishRunning = false; }
+    return;
+  }
+}
+
 function buildMenu() {
   const template = [
     {
@@ -590,6 +801,13 @@ function buildMenu() {
         })),
       ],
     },
+    {
+      label: '发布',
+      submenu: Object.entries(PUBLISH_RECIPES).map(([id, r]) => ({
+        label: '打开' + r.name + '窗口（登录/查看）',
+        click: () => openPublishWindow(id),
+      })),
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -604,6 +822,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     buildMenu();
     createWindow();
+    setInterval(() => { publishPoll(); }, 6000);
     app.on('activate', () => { if (!mainWindow) createWindow(); });
   });
   app.on('before-quit', () => {

@@ -25,6 +25,7 @@ const store = require('./store');
 const upstream = require('./upstream');
 const queue = require('./queue');
 const edit = require('./edit');
+const publishMod = require('./publish');
 const agents = require('./agents');
 const batch = require('./batch');
 
@@ -118,7 +119,7 @@ async function handleApi(req, res, parts) {
     const { upstreamApiKey, ...safeSettings } = db.settings;
     return send(res, 200, {
       settings: { ...safeSettings, upstreamApiKeySet: !!upstreamApiKey },
-      projects: db.projects, exports: db.exports, batches: db.batches || [], env,
+      projects: db.projects, exports: db.exports, batches: db.batches || [], publishes: db.publishes || [], publishPlatforms: publishMod.PLATFORMS, env,
       upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
       upstreamStatus: readUpstreamStatus(),
       exportsDir: store.exportsDir(),
@@ -200,6 +201,51 @@ async function handleApi(req, res, parts) {
     store.save();
     return send(res, 200, { ok: true });
   }
+  // ---------- 发布分发 ----------
+  if (a === 'publish' && req.method === 'POST' && !b) {
+    const body = await readJson(req);
+    const rec = db.exports.find((e) => e.id === body.exportId);
+    if (!rec) return send(res, 404, { error: '成片不存在' });
+    const pfs = (Array.isArray(body.platforms) ? body.platforms : []).filter((x) => publishMod.byId(x));
+    if (!pfs.length) return send(res, 400, { error: '至少选一个平台' });
+    const proj = db.projects.find((x) => x.id === rec.projectId);
+    const task = {
+      id: store.uid('pub'), exportId: rec.id, file: rec.file,
+      title: String(body.title || (proj && proj.editPlan && proj.editPlan.title) || rec.projectTitle || '').slice(0, 100),
+      desc: String(body.desc || '').slice(0, 500),
+      tags: String(body.tags || '').slice(0, 200),
+      platforms: {}, createdAt: Date.now(),
+    };
+    for (const pf of pfs) task.platforms[pf] = { status: 'pending', note: '', at: Date.now() };
+    db.publishes.unshift(task);
+    store.save();
+    return send(res, 200, task);
+  }
+  if (a === 'publish' && b === 'pending' && req.method === 'GET') {
+    const list = (db.publishes || []).filter((t) => Object.values(t.platforms || {}).some((x) => x.status === 'pending'));
+    return send(res, 200, { tasks: list });
+  }
+  if (a === 'publish' && b && req.method === 'DELETE') {
+    db.publishes = (db.publishes || []).filter((t) => t.id !== b);
+    store.save();
+    return send(res, 200, { ok: true });
+  }
+  if (a === 'publish' && b && c === 'platform' && d && req.method === 'POST') {
+    const task = (db.publishes || []).find((t) => t.id === b);
+    if (!task) return send(res, 404, { error: '任务不存在' });
+    const pf = d;
+    if (!task.platforms[pf]) return send(res, 404, { error: '该任务没有这个平台' });
+    const body = await readJson(req);
+    if (body.action === 'retry') task.platforms[pf] = { status: 'pending', note: '', at: Date.now() };
+    else {
+      task.platforms[pf].status = String(body.status || task.platforms[pf].status).slice(0, 40);
+      task.platforms[pf].note = String(body.note || '').slice(0, 300);
+      task.platforms[pf].at = Date.now();
+    }
+    store.save();
+    return send(res, 200, { ok: true });
+  }
+
   if (a === 'batch' && req.method === 'POST' && !b) {
     const body = await readJson(req);
     const lines = (Array.isArray(body.lines) ? body.lines : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 50);

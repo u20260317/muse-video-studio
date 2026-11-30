@@ -30,6 +30,7 @@ async function refresh() {
   }
   render();
   renderBatches();
+  if (currentView === 'publish') renderPublishes();
 }
 function renderLibrary() {
   if (!library) return;
@@ -250,6 +251,19 @@ function render() {
         };
         tools.appendChild(b);
       }
+      const pubBtn = document.createElement('button');
+      pubBtn.className = 'btn small primary'; pubBtn.textContent = '📤 发布';
+      pubBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        showView('publish');
+        renderPublishes();
+        const sel = $('pubExport');
+        if (sel) sel.value = ex.id;
+        const proj = (state.projects || []).find((x) => x.id === ex.projectId);
+        if (proj && proj.editPlan && proj.editPlan.title) $('pubTitle').value = proj.editPlan.title;
+        toast('已带入发布页，勾选平台后点「创建发布任务」');
+      };
+      tools.appendChild(pubBtn);
       card.appendChild(tools);
     }
     grid.appendChild(card);
@@ -420,12 +434,13 @@ try { if (localStorage.getItem('mvs-sidebar') === 'hidden') document.body.classL
 let currentView = 'studio';
 function showView(v) {
   currentView = v;
-  for (const name of ['studio', 'library', 'batch', 'accounts', 'settings']) {
+  for (const name of ['studio', 'library', 'batch', 'publish', 'accounts', 'settings']) {
     const el = $('view-' + name);
     if (el) el.classList.toggle('hidden', name !== v);
   }
   document.querySelectorAll('.navitem').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   if (v === 'accounts') loadPoolAccounts();
+  if (v === 'publish') renderPublishes();
   if (v === 'settings') { refreshUpstreamLog(); loadPoolAccounts(); loadAgentPrompts(); }
 }
 document.querySelectorAll('.navitem').forEach((b) => { b.onclick = () => showView(b.dataset.view); });
@@ -551,6 +566,100 @@ async function loadPoolAccounts() {
     box.innerHTML = '<p class="hint">读取账号池失败：' + e.message + '（引擎未连通时读不到）</p>';
   }
 }
+// ---------------- 发布分发 ----------------
+const PUB_STATUS = { pending: '待发布', uploading: '发布中', done: '已发布', '需登录': '需登录', '待手动': '待手动确认', failed: '失败' };
+function renderPublishes() {
+  if (!state) return;
+  const sel = $('pubExport');
+  if (sel) {
+    const cur = sel.value;
+    sel.innerHTML = '';
+    for (const ex of (state.exports || []).filter((e) => /\.mp4$/i.test(e.file))) {
+      const o = document.createElement('option');
+      o.value = ex.id; o.textContent = ex.projectTitle + '（' + ex.file + '）';
+      sel.appendChild(o);
+    }
+    if (cur) sel.value = cur;
+  }
+  const pfBox = $('pubPlatforms');
+  if (pfBox && !pfBox.children.length) {
+    for (const pf of state.publishPlatforms || []) {
+      const lab = document.createElement('label');
+      lab.className = 'chk';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.value = pf.id; cb.checked = ['douyin', 'kuaishou', 'bilibili'].includes(pf.id);
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(' ' + pf.name + '（' + pf.region + '）'));
+      lab.title = pf.hint || '';
+      pfBox.appendChild(lab);
+    }
+  }
+  const tasks = state.publishes || [];
+  const badge = $('navPubCount');
+  if (badge) {
+    const active = tasks.filter((t) => Object.values(t.platforms || {}).some((x) => x.status === 'pending' || x.status === 'uploading')).length;
+    badge.textContent = active; badge.classList.toggle('hidden', !active);
+  }
+  const box = $('publishList');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!tasks.length) { box.innerHTML = '<p class="hint">还没有发布任务。从成片库选一条成片，在上面建任务，或在成片卡上点「📤 发布」。</p>'; return; }
+  for (const t of tasks) {
+    const card = document.createElement('div');
+    card.className = 'card'; card.style.marginBottom = '12px';
+    const head = document.createElement('div');
+    head.className = 'row between';
+    const tt = document.createElement('b');
+    tt.textContent = (t.title || t.file) + ' · ' + new Date(t.createdAt).toLocaleString();
+    head.appendChild(tt);
+    const del = document.createElement('button');
+    del.className = 'btn small danger ghost'; del.textContent = '删除任务';
+    del.onclick = async () => { try { await api('DELETE', '/api/publish/' + t.id); refresh(); } catch (e) { toast(e.message, true); } };
+    head.appendChild(del);
+    card.appendChild(head);
+    const fn = document.createElement('div');
+    fn.className = 'hint'; fn.textContent = '文件：' + t.file + (t.desc ? ' · 简介：' + t.desc.slice(0, 60) : '') + (t.tags ? ' · 标签：' + t.tags : '');
+    card.appendChild(fn);
+    for (const [pfId, st] of Object.entries(t.platforms || {})) {
+      const meta = (state.publishPlatforms || []).find((x) => x.id === pfId);
+      const row = document.createElement('div');
+      row.className = 'proxy-row';
+      const nm = document.createElement('span');
+      nm.style.fontWeight = '600'; nm.textContent = (meta ? meta.name : pfId);
+      const chip = document.createElement('span');
+      chip.className = 'badge' + (st.status === 'done' ? ' done' : st.status === 'failed' || st.status === '需登录' ? ' failed' : '');
+      chip.style.whiteSpace = 'normal';
+      chip.textContent = (PUB_STATUS[st.status] || st.status) + (st.note ? '：' + st.note : '');
+      row.appendChild(nm); row.appendChild(chip);
+      if (st.status !== 'done' && st.status !== 'uploading' && st.status !== 'pending') {
+        const rb = document.createElement('button');
+        rb.className = 'btn small'; rb.textContent = '重试';
+        rb.onclick = async () => { try { await api('POST', '/api/publish/' + t.id + '/platform/' + pfId, { action: 'retry' }); toast('已重新排队，执行器会再次打开窗口'); refresh(); } catch (e) { toast(e.message, true); } };
+        row.appendChild(rb);
+      }
+      if (st.status === '待手动') {
+        const mb = document.createElement('button');
+        mb.className = 'btn small'; mb.textContent = '我已手动发完';
+        mb.onclick = async () => { try { await api('POST', '/api/publish/' + t.id + '/platform/' + pfId, { status: 'done', note: '用户手动完成' }); refresh(); } catch (e) { toast(e.message, true); } };
+        row.appendChild(mb);
+      }
+      card.appendChild(row);
+    }
+    box.appendChild(card);
+  }
+}
+$('btnCreatePublish').onclick = async () => {
+  const exportId = $('pubExport').value;
+  if (!exportId) return toast('先选一条成片', true);
+  const platforms = [...document.querySelectorAll('#pubPlatforms input:checked')].map((x) => x.value);
+  if (!platforms.length) return toast('至少勾一个平台', true);
+  try {
+    await api('POST', '/api/publish', { exportId, title: $('pubTitle').value, desc: $('pubDesc').value, tags: $('pubTags').value, platforms });
+    toast('发布任务已创建，执行器开始逐个平台发布');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+
 // 设置页子分页
 document.querySelectorAll('.subitem').forEach((b) => {
   b.onclick = () => {

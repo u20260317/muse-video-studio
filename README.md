@@ -1,6 +1,6 @@
 # 🎬 Muse Video Studio
 
-![version](https://img.shields.io/badge/version-0.9.1-0fa98a)
+![version](https://img.shields.io/badge/version-0.10.0-0fa98a)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-1a2138)
 ![electron](https://img.shields.io/badge/Electron-33-47848f)
 ![node](https://img.shields.io/badge/Node-20%2B-339933)
