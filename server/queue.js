@@ -69,7 +69,7 @@ async function processShot(shotId) {
 
   const started = Date.now();
   if (shot.kind === 'image') {
-    const taskId = await upstream.createImageTask({ prompt: shot.prompt, size: project.aspect, refDataUrls: refs });
+    const taskId = await upstream.createImageTask({ prompt: shot.promptOptimized || shot.prompt, size: project.aspect, refDataUrls: refs });
     setShot(shotId, { upstreamTaskId: taskId });
     while (Date.now() - started < IMAGE_TIMEOUT_MS) {
       await sleep(POLL_MS);
@@ -89,7 +89,7 @@ async function processShot(shotId) {
 
   // 视频
   const taskId = await upstream.createVideo({
-    prompt: shot.prompt,
+    prompt: shot.promptOptimized || shot.prompt,
     duration: shot.duration || 5,
     size: project.aspect,
     refDataUrls: refs,

@@ -74,9 +74,12 @@
             <select id="aiSkill" style="width:auto"></select>
             <button id="btnStoryboard" class="btn primary">编剧＋分镜 一键生成</button>
             <button id="btnReview" class="btn">🔍 审片检查</button>
+            <button id="btnOptimize" class="btn">⚡ 优化提示词</button>
+            <button id="btnSmartRun" class="btn gold">🧠 智能成片（决策引擎全托管）</button>
           </div>
-          <p class="hint">虚拟剧组流水线：编剧 Agent 扩大纲 → 美术 Agent 定视觉圣经（连戏锁）→ 分镜 Agent 拆镜头 → 审片 Agent（导演）自动把关，结果直接落进分镜列表。走上游对话接口，需要先连通 muse2api。</p>
+          <p class="hint">两种用法：手动流水线（编剧 → 美术 → 分镜 → 审片，逐步点）；或「智能成片」——决策引擎全托管：导演策划自动选技能包 → 分镜 → 审片门禁（低于 75 分自动回炉改词）→ 提示词工程师逐镜优化 → 生成（失败按类型自动重试）→ 剪辑成片，全过程看下方决策日志。</p>
           <div id="agentProgress" class="agent-progress hidden"></div>
+          <div id="decisionBox" class="dec-box hidden"></div>
           <pre id="aiOutline" class="outline hidden"></pre>
         </div>
         <div id="shotList"></div>

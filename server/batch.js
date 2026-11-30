@@ -5,9 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
-const agents = require('./agents');
-const queue = require('./queue');
-const edit = require('./edit');
+const director = require('./director');
 
 const ROOT = path.join(__dirname, '..');
 function editCfg() {
@@ -31,18 +29,6 @@ function setItem(batchId, itemId, patch) {
   if (it) { Object.assign(it, patch); store.save(); }
 }
 
-async function waitShots(projectId, timeoutMs) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const p = (store.load().projects || []).find((x) => x.id === projectId);
-    if (!p) throw new Error('项目不见了');
-    const active = p.shots.filter((s) => s.status === 'queued' || s.status === 'generating');
-    if (!active.length) return { done: p.shots.filter((s) => s.status === 'done').length, total: p.shots.length, project: p };
-    await sleep(5000);
-  }
-  throw new Error('镜头生成超时（45 分钟）');
-}
-
 async function runBatch(batchId) {
   if (running) return;
   running = true;
@@ -54,41 +40,24 @@ async function runBatch(batchId) {
       if (!b || b.status === 'cancelled') { setBatch(batchId, { status: 'cancelled', finishedAt: Date.now() }); return; }
       if (item.status === 'done') continue;
       try {
-        setItem(batchId, item.id, { status: '分镜中', error: null, at: Date.now() });
+        setItem(batchId, item.id, { status: '智能生产中', error: null, note: null, at: Date.now() });
         const db = store.load();
         const project = {
           id: store.uid('proj'), title: String(item.title || '批量视频').slice(0, 40),
           aspect: batch.aspect || '9:16', bgmFile: null, createdAt: Date.now(),
-          shots: [], agentLog: [], agentProgress: null, editPlan: null, transition: 'fade',
+          shots: [], agentLog: [], agentProgress: null, editPlan: null, transition: 'fade', decisions: [],
         };
         db.projects.unshift(project);
         store.save();
         setItem(batchId, item.id, { projectId: project.id });
-
-        const result = await agents.generateStoryboard(project, item.title, batch.skillId || null, null);
-        for (const s of result.shots) {
-          project.shots.push({
-            id: store.uid('shot'), prompt: s.prompt, caption: s.caption, kind: s.kind,
-            duration: s.duration, holdSec: s.holdSec, refShotId: null,
-            status: 'idle', progress: 0, mediaFile: null, error: null, upstreamTaskId: null, updatedAt: Date.now(),
-          });
-        }
-        project.agentLog.unshift({ at: Date.now(), idea: String(item.title).slice(0, 200), skillName: result.skillName, outline: result.outline, visualBible: result.visualBible, shotsCreated: result.shots.length });
-        store.save();
-
-        setItem(batchId, item.id, { status: '生成中', at: Date.now() });
-        for (const s of project.shots) { if (s.prompt) { s.status = 'queued'; queue.enqueue(s.id); } }
-        store.save();
-        const res = await waitShots(project.id, 45 * 60 * 1000);
-        if (!res.done) throw new Error('全部镜头生成失败（看项目里的镜头报错）');
-
-        setItem(batchId, item.id, { status: '成片中', at: Date.now() });
-        try { project.editPlan = await agents.editPlan(res.project); store.save(); } catch {}
-        const out = await edit.exportProject(res.project, editCfg());
-        const rec = { id: store.uid('exp'), projectId: project.id, projectTitle: project.title, createdAt: Date.now(), ...out };
-        store.load().exports.unshift(rec);
-        store.save();
-        setItem(batchId, item.id, { status: 'done', exportFile: out.file, doneShots: res.done, totalShots: res.total, at: Date.now() });
+        // 决策引擎全程托管：策划选包（未指定时）→ 分镜 → 审片回炉 → 提示词优化 → 生成自适应 → 剪辑 → 成片
+        const r = await director.runSmartProject(project.id, {
+          idea: item.title, skillId: batch.skillId || null, exportAfter: true,
+          onNote: (t) => setItem(batchId, item.id, { note: t }),
+        });
+        const proj = (store.load().projects || []).find((x) => x.id === project.id);
+        const doneN = proj ? proj.shots.filter((x) => x.status === 'done').length : 0;
+        setItem(batchId, item.id, { status: 'done', exportFile: r.exported ? r.exported.file : null, doneShots: doneN, totalShots: proj ? proj.shots.length : 0, at: Date.now() });
       } catch (e) {
         setItem(batchId, item.id, { status: 'failed', error: String(e.message || e).slice(0, 300), at: Date.now() });
       }

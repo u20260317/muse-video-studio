@@ -127,7 +127,7 @@ function renderLibrary() {
   const bs = $('batchSkill');
   if (bs) {
     const cur = bs.value;
-    bs.innerHTML = '<option value="">无技能包（自由发挥）</option>';
+    bs.innerHTML = '<option value="">🤖 导演自动选包（推荐）</option>';
     for (const sk of library.skills) {
       const o = document.createElement('option');
       o.value = sk.id; o.textContent = '技能：' + sk.name; o.title = sk.description || '';
@@ -273,6 +273,27 @@ function render() {
       apEl.classList.remove('hidden');
     } else apEl.classList.add('hidden');
   }
+  const dEl = $('decisionBox');
+  if (dEl) {
+    const ds = p.decisions || [];
+    if (ds.length) {
+      dEl.innerHTML = '';
+      const dh = document.createElement('div');
+      dh.className = 'dec-head';
+      dh.textContent = '🧠 决策引擎日志' + (p.lastReview ? ' · 最近审片：' + (p.lastReview.score === null || p.lastReview.score === undefined ? '—' : p.lastReview.score + ' 分') + (p.lastReview.verdict ? '（' + p.lastReview.verdict + '）' : '') : '');
+      dEl.appendChild(dh);
+      for (const d of ds.slice(0, 14)) {
+        const row = document.createElement('div');
+        row.className = 'dec-item';
+        const tm = document.createElement('span');
+        tm.className = 'dec-time'; tm.textContent = new Date(d.at).toLocaleTimeString();
+        row.appendChild(tm);
+        row.appendChild(document.createTextNode(d.text));
+        dEl.appendChild(row);
+      }
+      dEl.classList.remove('hidden');
+    } else dEl.classList.add('hidden');
+  }
   const edh = $('exportsDirHint');
   if (edh && state.exportsDir) { edh.textContent = '📁 ' + state.exportsDir; edh.title = state.exportsDir; }
     $('projAspect').textContent = p.aspect + (p.aspect === '9:16' ? ' · Shorts' : '');
@@ -333,6 +354,13 @@ function shotEl(p, s, i) {
   ta.rows = 2; ta.value = s.prompt || ''; ta.placeholder = '画面提示词';
   ta.onchange = async () => { await api('PATCH', `/api/projects/${p.id}/shots/${s.id}`, { prompt: ta.value }); toast('已保存'); };
   body.appendChild(ta);
+  if (s.promptOptimized) {
+    const od = document.createElement('div');
+    od.className = 'opt-line';
+    od.title = s.promptOptimized;
+    od.textContent = '⚡ 提示词工程师优化版（生成时用它）：' + s.promptOptimized.slice(0, 120) + '…';
+    body.appendChild(od);
+  }
   const cap = document.createElement('input');
   cap.type = 'text'; cap.value = s.caption || ''; cap.placeholder = '字幕台词（成片烧录）';
   cap.onchange = async () => { await api('PATCH', `/api/projects/${p.id}/shots/${s.id}`, { caption: cap.value }); toast('已保存'); };
@@ -578,6 +606,12 @@ function renderBatches() {
       chip.textContent = it.status + (it.exportFile ? '：' + it.exportFile : '') + (it.error ? '：' + it.error : '');
       row.appendChild(nm); row.appendChild(chip);
       card.appendChild(row);
+      if (it.note) {
+        const nt = document.createElement('div');
+        nt.className = 'hint'; nt.style.padding = '0 4px 6px';
+        nt.textContent = '🧠 ' + it.note;
+        card.appendChild(nt);
+      }
     }
     box.appendChild(card);
   }
@@ -834,6 +868,27 @@ function formatReview(rv) {
   if (!rv.issues || !rv.issues.length) t += '\n- 没有发现硬伤';
   return t;
 }
+$('btnOptimize').onclick = async () => {
+  const p = currentProject();
+  if (!p || !p.shots.length) return toast('项目里还没有镜头', true);
+  try {
+    toast('提示词工程师优化中，约 1 分钟…');
+    const r = await api('POST', '/api/projects/' + p.id + '/ai-optimize', {});
+    toast('已优化 ' + r.count + ' 个镜头，生成时自动用优化版');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
+$('btnSmartRun').onclick = async () => {
+  const p = currentProject();
+  if (!p) return;
+  const idea = ($('aiIdea').value || '').trim() || p.title;
+  try {
+    const r = await api('POST', '/api/projects/' + p.id + '/smart-run', { idea, skillId: $('aiSkill').value || null });
+    if (r.started === false) return toast('这个项目已经在智能生产中了', true);
+    toast('🧠 决策引擎已接管：策划 → 分镜 → 审片回炉 → 优化 → 生成 → 成片，看下方决策日志');
+    refresh();
+  } catch (e) { toast(e.message, true); }
+};
 $('btnReview').onclick = async (ev) => {
   const p = currentProject(); if (!p) return;
   ev.target.disabled = true; ev.target.textContent = '审片中…';

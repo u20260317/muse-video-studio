@@ -153,7 +153,7 @@ async function handleApi(req, res, parts) {
     if (typeof body.upstreamApiKey === 'string' && body.upstreamApiKey.trim()) db.settings.upstreamApiKey = body.upstreamApiKey.trim();
     if (typeof body.exportsDir === 'string') db.settings.exportsDir = body.exportsDir.trim().slice(0, 300);
     if (body.agentPrompts && typeof body.agentPrompts === 'object') {
-      const keys = ['screenwriter', 'art', 'storyboard', 'reviewer', 'polisher', 'editor'];
+      const keys = agents.AGENT_DEFS.map((x) => x.key);
       const cur = { ...(db.settings.agentPrompts || {}) };
       for (const k of keys) {
         if (typeof body.agentPrompts[k] === 'string') {
@@ -289,6 +289,28 @@ async function handleApi(req, res, parts) {
       fs.writeFileSync(path.join(store.DATA_DIR, 'uploads', name), buf);
       project.bgmFile = name; store.save();
       return send(res, 200, { ok: true, bgmFile: name });
+    }
+    if (c === 'ai-optimize' && req.method === 'POST') {
+      const project = db.projects.find((x) => x.id === b);
+      if (!project) return send(res, 404, { error: '项目不存在' });
+      try {
+        const vb = (project.agentLog && project.agentLog[0] && project.agentLog[0].visualBible) || '';
+        const n = await agents.optimizePrompts(project, vb);
+        store.save();
+        return send(res, 200, { ok: true, count: n });
+      } catch (e) { return send(res, 502, { error: '提示词优化失败：' + String(e.message || e) }); }
+    }
+    if (c === 'smart-run' && req.method === 'POST') {
+      const project = db.projects.find((x) => x.id === b);
+      if (!project) return send(res, 404, { error: '项目不存在' });
+      const body = await readJson(req);
+      const director = require('./director');
+      const started = director.startSmart(b, {
+        idea: body.idea || project.title,
+        skillId: body.skillId || null,
+        exportAfter: body.exportAfter !== false,
+      });
+      return send(res, 200, { ok: true, started });
     }
     if (c === 'transition' && req.method === 'POST') {
       const body = await readJson(req);

@@ -243,6 +243,98 @@ const out = await upstream.chat([
 return out.trim();
 }
 
+
+/* ---------------- 导演策划 Agent（制片人：决策引擎的大脑） ---------------- */
+const PLANNER_SYS = [
+'你是制片人兼导演策划，负责在开拍前定盘子：给一条主题选最合适的题材技能包，并给出一句镜头策略。',
+'严格只输出 JSON 对象，不要其他文字：{"skillId": "技能包 id 或 null", "reason": "为什么选它（一句话）", "strategy": "镜头策略一句话（镜头数/节奏/主体/风格）"}',
+'',
+'1. 祝福/问候/节庆/生日/婚礼/开业类 → 对应的祝福技能包；故事反转类 → 反转短剧；深夜/治愈故事 → 深夜故事；理财/省钱 → 个人理财；带货/产品讲述 → 产品故事；第一人称沉浸 → 沉浸式 POV；3D/动画/手办感 → 3D 动画或产品 3D（实拍产品选产品故事）。',
+'2. 清单里没有贴合的，skillId 给 null（自由发挥），不要硬凑。',
+'3. strategy 要具体：例如「4 镜：华丽开场 → 元素递进 → 全景氛围 → 祝福落版」，禁止空话。',
+].join('\n');
+
+async function planForTopic(idea, aspect) {
+const { skills } = loadLibrary();
+const list = skills.map((x) => x.id + '｜' + x.name + '｜' + (x.description || '')).join('\n');
+const raw = await upstream.chat([
+{ role: 'system', content: sysFor('planner', PLANNER_SYS) },
+{ role: 'user', content: '主题：' + idea + '\n画幅：' + (aspect || '9:16') + '\n可选技能包：\n' + list },
+], 300000);
+const obj = extractJsonObject(raw, '导演策划 Agent');
+const skill = skills.find((x) => x.id === obj.skillId) || null;
+return {
+skillId: skill ? skill.id : null,
+skillName: skill ? skill.name : null,
+reason: String(obj.reason || '').slice(0, 200),
+strategy: String(obj.strategy || '').slice(0, 200),
+};
+}
+
+/* ---------------- 提示词工程师 Agent ---------------- */
+const PROMPT_ENG_SYS = [
+'你是 AI 视频提示词工程师，专精 Muse 视频生成的六段式公式，职责是把分镜提示词优化到一次通过率最高。',
+'逐镜检查并重写，严格只输出 JSON 数组，不要其他文字：[{"i": 镜头序号, "prompt": "优化后的完整英文提示词"}]，每个镜头一条。',
+'',
+'1. 头部 [DURATION + ASPECT RATIO] 必须与该镜给定的时长/画幅一致。',
+'2. SUBJECT 逐字保留视觉圣经的连戏锁短语，一个词都不许改；风格前言（3D/动画）同样逐字保留并放在 SUBJECT 前。',
+'3. 六段齐全：缺哪段补哪段；Camera 只保留一种运镜；Beats 2-3 个动作且带物理反馈（重量/惯性/停顿）。',
+'4. Avoid 至少 3 个具体失败模式，结合本镜内容从负面词库与常见翻车点里挑（extra fingers, distorted face, morphing outfit, text artifacts, floating objects, warped hands 等），禁止只写一句笼统的 bad quality。',
+'5. Audio 三层齐全：对白（与字幕一致）/标志性拟音/环境底噪。',
+'6. 只优化表达，不改剧情、不改主体、不改字幕含义；抽象情绪词翻译成可视化动作表情。',
+'7. 若给了「审片意见」：优先按 fix 定点修复对应镜头，其余镜头只做常规优化。',
+].join('\n');
+
+function applyOptimized(project, arr) {
+let n = 0;
+for (const it of arr || []) {
+const idx = (it && it.i) - 1;
+const shot = project.shots[idx];
+if (shot && it.prompt) { shot.promptOptimized = String(it.prompt).slice(0, 2000); n++; }
+}
+// 规则兜底：字幕超对白估时（duration×4 字）直接截断，不用等模型
+for (const shot of project.shots) {
+const max = (shot.duration || 5) * 4;
+if (shot.caption && shot.caption.length > max) shot.caption = shot.caption.slice(0, max);
+}
+return n;
+}
+
+async function optimizePrompts(project, visualBible) {
+const shots = project.shots.filter((s) => s.prompt);
+if (!shots.length) return 0;
+const { negatives } = loadLibrary();
+const negList = (negatives || []).slice(0, 12).map((x) => x.term || x.name || '').filter(Boolean).join(', ');
+const text = shots.map((s, i) => '镜头' + (i + 1) + '（' + s.duration + 's，字幕：' + (s.caption || '无') + '）\n' + s.prompt).join('\n\n');
+const raw = await upstream.chat([
+{ role: 'system', content: sysFor('prompteng', PROMPT_ENG_SYS) },
+{ role: 'user', content: '画幅：' + project.aspect + '\n视觉圣经：\n' + (visualBible || '（无）') + '\n负面词库参考：' + negList + '\n\n分镜列表：\n' + text },
+], 420000);
+return applyOptimized(project, extractJsonArray(raw));
+}
+
+async function repairShots(project, issues, visualBible) {
+const byShot = new Map();
+for (const it of issues || []) {
+const idx = it && it.shot;
+if (Number.isInteger(idx) && project.shots[idx - 1] && project.shots[idx - 1].prompt) {
+if (!byShot.has(idx)) byShot.set(idx, []);
+byShot.get(idx).push(it);
+}
+}
+if (!byShot.size) return 0;
+const parts = [];
+for (const [idx, list] of byShot) {
+const s = project.shots[idx - 1];
+parts.push('镜头' + idx + '（' + s.duration + 's，字幕：' + (s.caption || '无') + '）\n现提示词：' + s.prompt + '\n审片意见：' + list.map((x) => '问题：' + (x.problem || '') + '；改法：' + (x.fix || '')).join(' / '));
+}
+const raw = await upstream.chat([
+{ role: 'system', content: sysFor('prompteng', PROMPT_ENG_SYS) },
+{ role: 'user', content: '画幅：' + project.aspect + '\n视觉圣经：\n' + (visualBible || '（无）') + '\n\n按审片意见定点修复这些镜头（i 用原镜头序号）：\n' + parts.join('\n\n') },
+], 420000);
+return applyOptimized(project, extractJsonArray(raw));
+}
+
 const AGENT_DEFS = [
   { key: 'screenwriter', name: '编剧 Writer', desc: '一句话想法 → 故事大纲：卖点、人物、因果节拍链、钩子与收尾', def: SCREENWRITER_SYS },
   { key: 'art', name: '美术 Art Director', desc: '大纲 → 视觉圣经：人物连戏锁、场景风格、全片质感（跨镜头一致性）', def: ART_SYS },
@@ -250,6 +342,8 @@ const AGENT_DEFS = [
   { key: 'reviewer', name: '审片 Reviewer（导演门禁）', desc: '按导演检查清单给分镜打分、挑硬伤、给修改意见', def: REVIEWER_SYS },
   { key: 'polisher', name: '润色 Polisher', desc: '把一句中文描述改写成英文六段式专业镜头提示词', def: POLISHER_SYS },
   { key: 'editor', name: '剪辑 Editor', desc: '成片前给剪辑方案：节奏、字幕样式、BGM 音量、封面帧、标题', def: EDITOR_SYS },
+  { key: 'planner', name: '导演策划 Planner（制片人）', desc: '决策引擎的大脑：看主题自动选技能包、定镜头策略', def: PLANNER_SYS },
+  { key: 'prompteng', name: '提示词工程师 Prompt Engineer', desc: '逐镜优化生成提示词（六段式/连戏锁/负面词）；审片打回时定点回炉改词', def: PROMPT_ENG_SYS },
 ];
 
-module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, SHOT_FORMULA, AGENT_DEFS };
+module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, planForTopic, optimizePrompts, repairShots, SHOT_FORMULA, AGENT_DEFS };
