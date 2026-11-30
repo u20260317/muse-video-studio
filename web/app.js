@@ -157,6 +157,11 @@ function render() {
   el.innerHTML = '';
   for (const ex of state.exports) {
     const li = document.createElement('li');
+    if (ex.coverFile) {
+      const img = document.createElement('img');
+      img.className = 'cover'; img.src = '/exports/' + ex.coverFile; img.alt = '封面';
+      li.appendChild(img);
+    }
     const a = document.createElement('a');
     a.href = '/exports/' + ex.file; a.target = '_blank'; a.textContent = '⬇ ' + (ex.projectTitle || '成片');
     li.appendChild(a);
@@ -208,6 +213,18 @@ function render() {
   else { epb.classList.add('hidden'); epb.textContent = ''; }
   $('projAspect').textContent = p.aspect + (p.aspect === '9:16' ? ' · Shorts' : '');
   $('bgmName').textContent = p.bgmFile ? '已设置 BGM' : '';
+
+  // 生成进度条
+  const prog = $('projProgress');
+  if (prog && p.shots.length) {
+    const doneN = p.shots.filter((x) => x.status === 'done').length;
+    const active = p.shots.some((x) => x.status === 'queued' || x.status === 'generating');
+    if (active || (doneN > 0 && doneN < p.shots.length)) {
+      prog.classList.remove('hidden');
+      prog.querySelector('.bar').style.width = Math.round((doneN / p.shots.length) * 100) + '%';
+      prog.querySelector('.txt').textContent = '镜头生成进度 ' + doneN + ' / ' + p.shots.length;
+    } else prog.classList.add('hidden');
+  } else if (prog) prog.classList.add('hidden');
 
   // 参考图下拉
   const refSel = $('nsRef');
@@ -485,3 +502,30 @@ $('bgmInput').onchange = async () => {
 
 refresh().then(() => testUpstream()).catch((e) => toast('加载失败：' + e.message, true));
 setInterval(() => { refresh().catch(() => {}); }, 4000);
+
+
+// 技能库分区折叠：把静态 h4 标题和其内容包成 details，页面不再一长条
+(function wrapLibrarySections() {
+  const anchor = $('promptLib');
+  if (!anchor) return;
+  const container = anchor.parentElement;
+  if (!container || container.dataset.wrapped) return;
+  container.dataset.wrapped = '1';
+  const heads = Array.from(container.querySelectorAll(':scope > h4'));
+  heads.forEach((h, idx) => {
+    const body = h.nextElementSibling;
+    if (!body) return;
+    const det = document.createElement('details');
+    det.className = 'libsec';
+    if (idx === 0) det.open = true;
+    const sum = document.createElement('summary');
+    sum.textContent = h.textContent;
+    const wrap = document.createElement('div');
+    wrap.className = 'libsec-body';
+    container.insertBefore(det, h);
+    det.appendChild(sum);
+    det.appendChild(wrap);
+    wrap.appendChild(body);
+    h.remove();
+  });
+})();

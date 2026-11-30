@@ -129,6 +129,60 @@ function runAndLog(cmd, args, opts, logFile) {
   });
 }
 
+let lastPython = null;
+function browserPathFile() { return path.join(app.getPath('userData'), 'browser-path.json'); }
+function savedBrowserPath() {
+  try { const pth = JSON.parse(fs.readFileSync(browserPathFile(), 'utf8')).path; return pth && fs.existsSync(pth) ? pth : null; } catch { return null; }
+}
+function detectChromiumPath() {
+  const saved = savedBrowserPath();
+  if (saved) return saved;
+  if (process.platform === 'win32') {
+    const local = process.env.LOCALAPPDATA || '';
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const pfx = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const candidates = [
+      path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(local, 'Chromium', 'Application', 'chrome.exe'),
+      path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pfx, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pf, 'Chromium', 'Application', 'chrome.exe'),
+      path.join(pfx, 'Chromium', 'Application', 'chrome.exe'),
+      path.join(local, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(pfx, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    ];
+    for (const c of candidates) { try { if (c && fs.existsSync(c)) return c; } catch {} }
+    for (const exe of ['chrome.exe', 'chromium.exe', 'msedge.exe']) {
+      for (const hive of ['HKLM', 'HKCU']) {
+        try {
+          const r = spawnSync('reg', ['query', hive + '\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\' + exe, '/ve'], { encoding: 'utf8', timeout: 8000 });
+          const m = String((r && r.stdout) || '').match(/REG_SZ\s+(.+)/);
+          if (m) { const pth = m[1].trim(); if (fs.existsSync(pth)) return pth; }
+        } catch {}
+      }
+    }
+    return null;
+  }
+  if (process.platform === 'darwin') {
+    for (const c of ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium']) {
+      if (fs.existsSync(c)) return c;
+    }
+  }
+  return null;
+}
+async function pickBrowserPath() {
+  const r = await dialog.showOpenDialog({ title: '选择 Chrome / Chromium / Edge 的程序文件', properties: ['openFile'], filters: [{ name: '浏览器程序', extensions: ['exe', ''] }] });
+  if (r.canceled || !r.filePaths.length) return;
+  try { fs.writeFileSync(browserPathFile(), JSON.stringify({ path: r.filePaths[0] })); } catch {}
+  dialog.showMessageBox({ type: 'info', title: '浏览器程序', message: '已记住这个浏览器，正在重启引擎让它生效。' });
+  restartUpstream();
+}
+function restartUpstream() {
+  if (upstreamProc) { killTree(upstreamProc); upstreamProc = null; }
+  if (lastPython && upstreamKey) startUpstreamInBackground(lastPython, upstreamKey).catch(() => {});
+}
+
 async function startUpstreamInBackground(py, key) {
   const runtime = upstreamRuntimeDir();
   const logFile = path.join(app.getPath('userData'), 'upstream-setup.log');
@@ -155,14 +209,21 @@ async function startUpstreamInBackground(py, key) {
     fs.writeFileSync(depsMarker, 'ok');
   }
   setUpstreamStatus('starting', '依赖就绪，正在启动引擎…');
+  const chromiumPath = detectChromiumPath();
+  if (chromiumPath) logLine(logFile, 'chromium for engine: ' + chromiumPath);
+  else if (process.platform === 'win32') logLine(logFile, 'chromium NOT found in standard locations');
   const outLog = fs.openSync(path.join(app.getPath('userData'), 'upstream.log'), 'a');
   upstreamProc = spawn(venvPy, ['-m', 'uvicorn', 'app:app', '--host', '127.0.0.1', '--port', String(UPSTREAM_PORT)], {
     cwd: runtime,
-    env: { ...childEnv, MUSE2API_KEY: key, MUSE2API_HOST: '127.0.0.1', MUSE2API_PORT: String(UPSTREAM_PORT) },
+    env: { ...childEnv, MUSE2API_KEY: key, MUSE2API_HOST: '127.0.0.1', MUSE2API_PORT: String(UPSTREAM_PORT), ...(chromiumPath ? { MUSE2API_CHROMIUM: chromiumPath } : {}) },
     stdio: ['ignore', outLog, outLog],
   });
   upstreamProc.on('exit', (code) => setUpstreamStatus('exited', '引擎进程已退出（code ' + code + '），点「刷新日志」看引擎日志定位。'));
-  setUpstreamStatus('started', '引擎已启动，正在等它响应（右上角变绿就是好了）。');
+  if (process.platform === 'win32' && !chromiumPath) {
+    setUpstreamStatus('started', '引擎已启动，但没在常见位置找到 Chrome/Chromium/Edge，生成时会报「Chromium 启动失败」。用菜单「上游 → 选择浏览器程序」指定你平时用的浏览器 exe 即可。');
+  } else {
+    setUpstreamStatus('started', '引擎已启动，正在等它响应（右上角变绿就是好了）。');
+  }
 }
 
 function seedPlatformSettings(key) {
@@ -240,6 +301,7 @@ async function createWindow() {
   } catch (e) { upstreamMsg = '上游文件准备失败：' + e.message; }
   if (key) {
     py = findPython();
+    lastPython = py;
     if (!py) { upstreamMsg = '未检测到 Python 3.11+，内置上游引擎未启动。请安装 Python 后重启应用。'; setUpstreamStatus('failed', '未检测到 Python 3.11+，引擎无法启动。装好 Python 后重启应用即可，不用单独启动任何东西。'); }
     else upstreamMsg = '内置上游引擎正在后台启动（首次需建 Python 环境+装依赖，约 1-3 分钟），就绪后右上角「上游」会变绿。';
   }
@@ -403,6 +465,7 @@ function buildMenu() {
       submenu: [
         { label: '账号管理（账号池控制台）', click: () => openAdminWindow() },
         { label: '在浏览器打开管理面板', click: () => shell.openExternal('http://127.0.0.1:' + UPSTREAM_PORT + '/admin') },
+        { label: '选择浏览器程序（引擎生成用）…', click: () => pickBrowserPath() },
         { type: 'separator' },
         { label: '＋ 账号小窗：登录新账号', click: () => addAccountWindow() },
         ...loadAccounts().map((acc) => ({
