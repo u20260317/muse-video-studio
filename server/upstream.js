@@ -140,7 +140,7 @@ async function poolAccounts() {
     expires_at: a.expires_at || null,
     cookie_count: a.cookie_count ?? (a.cookies_exp ? Object.keys(a.cookies_exp).length : null),
     proxyStatus: a.proxy_status || null,
-    proxy: a.proxy || null,
+    proxyRaw: a.proxy || null,
   }));
 }
 
@@ -150,7 +150,7 @@ async function testProxy(id) {
   // 账号没存代理时不带 body，引擎会回退用已保存的代理。
   const accounts = await poolAccounts();
   const acc = accounts.find((x) => x.id === id);
-  const body = acc && acc.proxy ? { proxy: acc.proxy } : undefined;
+  const body = acc && acc.proxyRaw ? { proxy: acc.proxyRaw } : undefined;
   return req('POST', '/admin/accounts/' + encodeURIComponent(id) + '/proxy/test', body, 90000);
 }
 
