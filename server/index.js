@@ -335,6 +335,14 @@ async function handleApi(req, res, parts) {
     store.save();
     return send(res, 200, { ok: true });
   }
+  if (a === 'batch' && b && req.method === 'DELETE') {
+    const rec = (db.batches || []).find((x) => x.id === b);
+    if (!rec) return send(res, 404, { error: '批次不存在' });
+    if (rec.status === 'running') return send(res, 400, { error: '批次进行中，先取消再删除' });
+    db.batches = db.batches.filter((x) => x.id !== b);
+    store.save();
+    return send(res, 200, { ok: true });
+  }
   if (a === 'agents' && b === 'polish' && req.method === 'POST') {
     const body = await readJson(req);
     if (!body.text || !String(body.text).trim()) return send(res, 400, { error: '先写点描述' });

@@ -173,6 +173,14 @@ function render() {
     sub.className = 'sub';
     sub.textContent = `${p.aspect} · ${p.shots.length} 个镜头 · 已完成 ${done}`;
     li.appendChild(sub);
+    const pdel = document.createElement('span');
+    pdel.className = 'pdel'; pdel.textContent = '×'; pdel.title = '删除项目';
+    pdel.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (!confirm('删除项目「' + p.title + '」？（已生成素材文件保留在 data/media）')) return;
+      try { await api('DELETE', '/api/projects/' + p.id); if (currentId === p.id) currentId = null; refresh(); } catch (e) { toast(e.message, true); }
+    };
+    li.appendChild(pdel);
     li.onclick = () => { currentId = p.id; showView('studio'); render(); };
     pl.appendChild(li);
   }
@@ -991,6 +999,11 @@ function renderBatches() {
       c.className = 'btn small danger'; c.textContent = '取消批次';
       c.onclick = async () => { try { await api('POST', '/api/batch/' + b.id + '/cancel', {}); refresh(); } catch (e) { toast(e.message, true); } };
       head.appendChild(c);
+    } else {
+      const del = document.createElement('button');
+      del.className = 'btn small danger ghost'; del.textContent = '删除批次';
+      del.onclick = async () => { if (!confirm('删除这条批次记录？（已经生成的项目和成片不受影响）')) return; try { await api('DELETE', '/api/batch/' + b.id); refresh(); } catch (e) { toast(e.message, true); } };
+      head.appendChild(del);
     }
     card.appendChild(head);
     for (const it of b.items) {

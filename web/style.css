@@ -362,3 +362,9 @@ details.libsec > .libsec-body { padding: 4px 12px 12px; }
 .dash-table th { color: #a07c3f; font-size: 12px; }
 .agent-bar { height: 8px; border-radius: 999px; background: rgba(74,40,16,.10); overflow: hidden; }
 .agent-bar > div { height: 100%; background: linear-gradient(90deg, #e9b558, #d4922a); }
+
+/* 侧栏项目删除钮：悬停才出现 */
+.plist li { position: relative; padding-right: 30px; }
+.plist .pdel { position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; line-height: 18px; text-align: center; border-radius: 999px; color: #a08c6a; font-size: 15px; cursor: pointer; opacity: 0; transition: opacity .15s, background .15s; }
+.plist li:hover .pdel { opacity: 1; }
+.plist .pdel:hover { background: rgba(192,57,43,.14); color: #c0392b; }
