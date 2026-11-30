@@ -112,7 +112,7 @@ async function chat(messages, timeoutMs) {
       return content;
     } catch (e) {
       lastErr = e;
-      const isAbort = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || e)));
+      const isAbort = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || e)) || /Chromium 启动失败/.test(String(e.message || e)));
       if (attempt === 0 && isAbort) { await new Promise((r) => setTimeout(r, 3000)); continue; }
       throw e;
     }
@@ -130,7 +130,13 @@ async function poolAccounts() {
     proxy: a.proxy ? (a.proxy.server || null) : null,
     expires_at: a.expires_at || null,
     cookie_count: a.cookie_count ?? (a.cookies_exp ? Object.keys(a.cookies_exp).length : null),
+    proxyStatus: a.proxy_status || null,
   }));
 }
 
-module.exports = { health, createVideo, pollVideo, createImageTask, pollImageTask, downloadMedia, cfg, chat, poolAccounts };
+async function testProxy(id) {
+  // 引擎自带检测：经账号代理取出口 IP + 顺带验 Muse 会话，结果会存回账号 proxy_status
+  return req('POST', '/admin/accounts/' + encodeURIComponent(id) + '/proxy/test', {}, 90000);
+}
+
+module.exports = { health, createVideo, pollVideo, createImageTask, pollImageTask, downloadMedia, cfg, chat, poolAccounts, testProxy };

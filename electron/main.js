@@ -81,7 +81,9 @@ function detectProxyEnv() {
         const semi = server.match(/https?=([^;]+)/i);
         if (semi) server = semi[1];
         if (!/^https?:\/\//i.test(server)) server = 'http://' + server;
-        cachedProxyEnv = { HTTP_PROXY: server, HTTPS_PROXY: server, http_proxy: server, https_proxy: server };
+        // NO_PROXY 至关重要：引擎内部要访问本机 127.0.0.1 的 Chromium 调试口，
+        // 若本地请求也被塞给代理，调试口永远连不上（表现为「Chromium 启动失败…Read timed out」）。
+        cachedProxyEnv = { HTTP_PROXY: server, HTTPS_PROXY: server, http_proxy: server, https_proxy: server, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' };
       }
     } catch {}
   }

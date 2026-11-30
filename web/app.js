@@ -223,6 +223,33 @@ function render() {
         };
         tools.appendChild(b);
       }
+      const advTools = [
+        ['trim', '✂ 裁剪', () => { const s1 = prompt('开始秒', '0'); if (s1 === null) return null; const s2 = prompt('结束秒', '10'); if (s2 === null) return null; return { start: parseFloat(s1) || 0, end: parseFloat(s2) || 0 }; }],
+        ['speed', '⏩ 变速', () => { const v = prompt('倍率（0.5 / 0.75 / 1.25 / 1.5 / 2）', '1.5'); return v === null ? null : { rate: parseFloat(v) || 1.5 }; }],
+        ['flip', '🔀 翻转', () => { const v = prompt('方向：h = 水平镜像，v = 上下翻转', 'h'); return v === null ? null : { mode: String(v).trim().toLowerCase() === 'v' ? 'v' : 'h' }; }],
+        ['rotate', '🔄 旋转', () => { const v = prompt('角度（90 / 180 / 270）', '90'); return v === null ? null : { deg: parseInt(v, 10) || 90 }; }],
+        ['aspect', '🖼 转画幅', () => { const v = prompt('目标画幅（9:16 / 16:9 / 1:1），模糊背景填充', '16:9'); return v === null ? null : { to: String(v).trim() }; }],
+        ['gif', '🎞 GIF', () => ({})],
+        ['audio', '🎵 提音频', () => ({})],
+        ['watermark', '©️ 水印', () => { const v = prompt('水印文字（右上角）', ''); return v === null || !v.trim() ? null : { text: v.trim() }; }],
+        ['custom', '🛠 自定义命令', () => { const v = prompt('FFmpeg 命令模板，用 {in} 和 {out} 占位。例：\nffmpeg -i {in} -vf eq=saturation=1.4 -c:a copy {out}', ''); return v === null || !v.trim() ? null : { cmd: v.trim() }; }],
+      ];
+      for (const [tool, label, getParams] of advTools) {
+        const b = document.createElement('button');
+        b.className = 'btn small ghost'; b.textContent = label;
+        b.onclick = async (ev) => {
+          ev.stopPropagation();
+          const params = getParams();
+          if (params === null) return;
+          b.disabled = true; b.textContent = '处理中…';
+          try {
+            const r = await api('POST', '/api/exports/' + ex.id + '/tool', { tool, params });
+            toast('已生成：' + r.file); refresh();
+          } catch (e) { toast(e.message, true); }
+          b.disabled = false; b.textContent = label;
+        };
+        tools.appendChild(b);
+      }
       card.appendChild(tools);
     }
     grid.appendChild(card);
@@ -233,6 +260,8 @@ function render() {
   $('projectStage').classList.toggle('hidden', !p);
   if (!p) return;
   $('projTitle').textContent = p.title;
+  const trSel = $('projTransition');
+  if (trSel && trSel.dataset.for !== p.id) { trSel.value = p.transition || ''; trSel.dataset.for = p.id; }
   const epb = $('editPlanBox');
   if (p.editPlan) { epb.textContent = formatEditPlan(p.editPlan); epb.classList.remove('hidden'); }
   else { epb.classList.add('hidden'); epb.textContent = ''; }
@@ -389,21 +418,39 @@ async function refreshUpstreamLog() {
 $('btnRefreshLog').onclick = refreshUpstreamLog;
 
 // 账号池（经平台转发引擎 /admin/accounts）
-async function loadPoolAccounts() {
+let poolCache = [];
+const exitInfo = {};
+const exitTested = new Set();
+function exitText(a) {
+  const info = exitInfo[a.id];
+  const ip = (info && info.exit_ip) || (a.proxyStatus && a.proxyStatus.exit_ip) || null;
+  if (!ip) return '未检测';
+  let t = ip;
+  if (info && info.geo) t += ' · ' + [info.geo.country, info.geo.region, info.geo.city].filter(Boolean).join(' ');
+  if (info && info.session_ok === false) t += '（会话异常）';
+  return t;
+}
+async function testProxyFlow(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
+  try {
+    const r = await api('POST', '/api/pool-accounts/' + encodeURIComponent(id) + '/proxy-test', {});
+    exitInfo[id] = { exit_ip: r.result && r.result.exit_ip, geo: r.geo, session_ok: r.result && r.result.session_ok, message: r.result && r.result.message };
+  } catch (e) {
+    exitInfo[id] = { exit_ip: null, geo: null, session_ok: false, message: e.message };
+  }
+  exitTested.add(id);
+  renderPoolCards();
+  renderProxyPanel(poolCache);
+}
+function renderPoolCards() {
   const box = $('poolList');
   if (!box) return;
-  box.innerHTML = '<p class="hint">加载中…</p>';
-  try {
-    const r = await api('GET', '/api/pool-accounts');
-    const accs = r.accounts || [];
-    const badge = $('navAccCount');
-    if (badge) { badge.textContent = accs.length; badge.classList.toggle('hidden', !accs.length); }
-    renderProxyPanel(accs);
-    if (!accs.length) {
-      box.innerHTML = '<div class="empty">账号池还是空的，用菜单「上游 → ＋账号小窗：登录新账号」登录一个小号，登录成功会自动同步进来</div>';
-      return;
-    }
-    box.innerHTML = '';
+  const accs = poolCache;
+  if (!accs.length) {
+    box.innerHTML = '<div class="empty">账号池还是空的，用菜单「上游 → ＋账号小窗：登录新账号」登录一个小号，登录成功会自动同步进来</div>';
+    return;
+  }
+  box.innerHTML = '';
     for (const a of accs) {
       const card = document.createElement('div');
       card.className = 'account-card';
@@ -437,10 +484,40 @@ async function loadPoolAccounts() {
       v2.className = 'acc-tile-v';
       v2.textContent = a.expires_at ? new Date(a.expires_at * 1000).toLocaleString() : '—';
       t2.appendChild(v2);
-      tiles.appendChild(t1); tiles.appendChild(t2);
+      const t3 = document.createElement('div');
+      t3.className = 'acc-tile';
+      t3.innerHTML = '<div class="acc-tile-k">代理出口（IP · 地区）</div>';
+      const v3 = document.createElement('div');
+      v3.className = 'acc-tile-v'; v3.textContent = a.proxy ? exitText(a) : '—';
+      t3.appendChild(v3);
+      tiles.appendChild(t1); tiles.appendChild(t2); tiles.appendChild(t3);
       main.appendChild(tiles);
+      if (a.proxy) {
+        const tb = document.createElement('button');
+        tb.className = 'btn small ghost'; tb.style.marginTop = '8px'; tb.textContent = '🌐 测出口';
+        tb.title = '经这个账号的代理实测出口 IP 和地区，并顺带验一次 Muse 会话';
+        tb.onclick = () => testProxyFlow(a.id, tb);
+        main.appendChild(tb);
+      }
       card.appendChild(main);
       box.appendChild(card);
+    }
+}
+async function loadPoolAccounts() {
+  const box = $('poolList');
+  if (!box) return;
+  try {
+    const r = await api('GET', '/api/pool-accounts');
+    poolCache = r.accounts || [];
+    const badge = $('navAccCount');
+    if (badge) { badge.textContent = poolCache.length; badge.classList.toggle('hidden', !poolCache.length); }
+    renderProxyPanel(poolCache);
+    renderPoolCards();
+    // 有代理但还没测过出口的，自动逐个测一次（引擎会把结果存回账号）
+    for (const a of poolCache) {
+      if (a.proxy && !exitTested.has(a.id) && !(exitInfo[a.id] && exitInfo[a.id].exit_ip)) {
+        await testProxyFlow(a.id, null);
+      }
     }
   } catch (e) {
     box.innerHTML = '<p class="hint">读取账号池失败：' + e.message + '（引擎未连通时读不到）</p>';
@@ -679,7 +756,14 @@ function renderProxyPanel(accs) {
     const chip = document.createElement('span');
     chip.className = 'badge ' + (a.proxy ? 'done' : 'failed');
     chip.textContent = a.proxy ? '走代理' : '未绑代理';
-    row.appendChild(nm); row.appendChild(ad); row.appendChild(chip);
+    row.appendChild(nm); row.appendChild(ad);
+    if (a.proxy) {
+      const ex = document.createElement('span');
+      ex.className = 'proxy-addr'; ex.style.flex = 'none';
+      ex.textContent = '出口：' + exitText(a);
+      row.appendChild(ex);
+    }
+    row.appendChild(chip);
     box.appendChild(row);
   }
 }
@@ -801,6 +885,15 @@ $('btnEditPlan').onclick = async (ev) => {
     refresh();
   } catch (e) { toast(e.message, true); }
   ev.target.disabled = false; ev.target.textContent = '✂️ 剪辑方案';
+};
+$('projTransition').onchange = async () => {
+  const p = currentProject();
+  if (!p) return;
+  try {
+    await api('POST', '/api/projects/' + p.id + '/transition', { value: $('projTransition').value });
+    p.transition = $('projTransition').value;
+    toast('转场已设置，下次成片生效');
+  } catch (e) { toast(e.message, true); }
 };
 $('btnExport').onclick = async (ev) => {
   const p = currentProject(); if (!p) return;

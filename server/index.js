@@ -93,6 +93,22 @@ function tailLines(file, n) {
   catch { return '（暂无日志）'; }
 }
 
+const geoCache = new Map();
+async function ipGeo(ip) {
+  if (geoCache.has(ip)) return geoCache.get(ip);
+  let geo = null;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 6000);
+    const r = await fetch('http://ip-api.com/json/' + encodeURIComponent(ip) + '?lang=zh-CN&fields=status,country,regionName,city', { signal: ctl.signal });
+    clearTimeout(t);
+    const j = await r.json();
+    if (j && j.status === 'success') geo = { country: j.country || '', region: j.regionName || '', city: j.city || '' };
+  } catch {}
+  geoCache.set(ip, geo);
+  return geo;
+}
+
 async function handleApi(req, res, parts) {
   const db = store.load();
   const [, , a, b, c, d, e] = parts; // /api/...
@@ -108,6 +124,16 @@ async function handleApi(req, res, parts) {
       exportsDir: store.exportsDir(),
       systemProxy: process.env.MVS_SYSTEM_PROXY || '',
     });
+  }
+  if (a === 'pool-accounts' && b && c === 'proxy-test' && req.method === 'POST') {
+    try {
+      const result = await upstream.testProxy(b);
+      let geo = null;
+      if (result && result.exit_ip) geo = await ipGeo(result.exit_ip);
+      return send(res, 200, { result, geo });
+    } catch (e) {
+      return send(res, 502, { error: '代理检测失败：' + String(e.message || e) });
+    }
   }
   if (a === 'pool-accounts' && req.method === 'GET') {
     try { return send(res, 200, { accounts: await upstream.poolAccounts() }); }
@@ -213,8 +239,8 @@ async function handleApi(req, res, parts) {
     if (!rec) return send(res, 404, { error: '成片不存在' });
     const body = await readJson(req);
     try {
-      const out = await edit.exportTool(rec, String(body.tool || ''));
-      const labels = { thumbnail: '封面', loudnorm: '响度标准化', compress: '压缩版' };
+      const out = await edit.exportTool(rec, String(body.tool || ''), body.params || {});
+      const labels = { thumbnail: '封面', loudnorm: '响度标准化', compress: '压缩版', trim: '裁剪', speed: '变速', flip: '翻转', rotate: '旋转', aspect: '转画幅', gif: 'GIF', audio: '音频', watermark: '水印', custom: '自定义' };
       const toolLabel = labels[body.tool] || (String(body.tool).startsWith('grade-') ? '调色-' + String(body.tool).slice(6) : body.tool);
       const derived = {
         id: store.uid('exp'), projectId: rec.projectId,
@@ -263,6 +289,12 @@ async function handleApi(req, res, parts) {
       fs.writeFileSync(path.join(store.DATA_DIR, 'uploads', name), buf);
       project.bgmFile = name; store.save();
       return send(res, 200, { ok: true, bgmFile: name });
+    }
+    if (c === 'transition' && req.method === 'POST') {
+      const body = await readJson(req);
+      project.transition = ['fade', 'fadeblack'].includes(body.value) ? body.value : '';
+      store.save();
+      return send(res, 200, { ok: true, transition: project.transition });
     }
     if (c === 'generate-all' && req.method === 'POST') {
       let n = 0;

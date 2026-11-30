@@ -4,7 +4,7 @@
 //   -> concat 拼接 -> 烧录字幕（libass）-> 可选 BGM 混音 -> 导出 MP4 + 同名 .srt
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, exec } = require('child_process');
 const store = require('./store');
 
 // 二进制解析顺序：环境变量 > 应用内置 bin（随包分发，免安装）> 系统 PATH
@@ -83,35 +83,78 @@ async function normalizeShot(shot, aspect, workDir, idx, editCfg) {
   return { file: out, duration: outInfo.duration || info.duration };
 }
 
+
+async function makeEndCard(text, aspect, workDir, editCfg) {
+  const { w, h } = canvas(aspect);
+  const fps = (editCfg && editCfg.fps) || 30;
+  const dur = 2.5;
+  const srtPath = path.join(workDir, 'endcard.srt');
+  fs.writeFileSync(srtPath, '1\n' + srtTime(0.1) + ' --> ' + srtTime(dur - 0.1) + '\n' + String(text).replace(/\n/g, ' ') + '\n', 'utf8');
+  const esc = srtPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+  const style = "FontSize=76,Bold=1,PrimaryColour=&HFFFFFF,Alignment=5,BorderStyle=1,Outline=2,OutlineColour=&H80000000";
+  const out = path.join(workDir, 'seg_end.mp4');
+  await run(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'color=c=0x201409:s=' + w + 'x' + h + ':r=' + fps + ':d=' + dur,
+    '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
+    '-vf', "subtitles='" + esc + "':force_style='" + style + "',format=yuv420p",
+    '-t', String(dur), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-shortest', out]);
+  return { file: out, duration: dur };
+}
+
 async function exportProject(project, editCfg) {
   const shots = project.shots.filter((s) => s.status === 'done' && s.mediaFile);
   if (!shots.length) throw new Error('没有已生成的镜头，先生成或上传素材');
   const workDir = path.join(store.DATA_DIR, 'tmp', 'edit_' + project.id + '_' + Date.now());
   fs.mkdirSync(workDir, { recursive: true });
   try {
+    const plan = project.editPlan || null;
     const segs = [];
     for (let i = 0; i < shots.length; i++) {
       segs.push(await normalizeShot(shots[i], project.aspect, workDir, i, editCfg));
     }
-    // SRT：按实际片段时长累计
+    // 片尾落版：剪辑方案给了收尾语就追加 2.5 秒落版段（祝福语/标题定格）
+    if (plan && plan.endCard) {
+      try { segs.push(await makeEndCard(plan.endCard, project.aspect, workDir, editCfg)); } catch {}
+    }
+    const transition = ['fade', 'fadeblack'].includes(project.transition) ? project.transition : '';
+    const TD = 0.5;
+    const useXfade = !!transition && segs.length >= 2;
+    // SRT：按实际片段时长累计（xfade 时每个交界压缩 TD，字幕跟着画面走）
     let t = 0; const srtLines = []; let n = 0;
     shots.forEach((s, i) => {
       const d = segs[i].duration;
       if (s.caption && s.caption.trim()) {
         n++;
-        srtLines.push(String(n), srtTime(t) + ' --> ' + srtTime(t + d), s.caption.trim(), '');
+        const end = t + d - (useXfade && i < shots.length - 1 ? TD : 0);
+        srtLines.push(String(n), srtTime(t) + ' --> ' + srtTime(Math.max(t + 0.3, end)), s.caption.trim(), '');
       }
-      t += d;
+      t += d - (useXfade && i < shots.length - 1 ? TD : 0);
     });
     const srtContent = srtLines.join('\n');
     const srtPath = path.join(workDir, 'subs.srt');
     if (n) fs.writeFileSync(srtPath, srtContent, 'utf8');
 
-    // concat
-    const listFile = path.join(workDir, 'list.txt');
-    fs.writeFileSync(listFile, segs.map((s) => "file '" + s.file.replace(/'/g, "'\\''") + "'").join('\n'));
     const joined = path.join(workDir, 'joined.mp4');
-    await run(FFMPEG, ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', joined]);
+    if (useXfade) {
+      // xfade 链：画面交叉淡化 + 音频 acrossfade，逐段累计 offset
+      const args = ['-y'];
+      for (const sg of segs) args.push('-i', sg.file);
+      const parts = [];
+      let vLbl = '0:v'; let aLbl = '0:a'; let acc = segs[0].duration;
+      for (let k = 1; k < segs.length; k++) {
+        const off = Math.max(0, acc - TD).toFixed(3);
+        parts.push('[' + vLbl + '][' + k + ':v]xfade=transition=' + transition + ':duration=' + TD + ':offset=' + off + '[vx' + k + ']');
+        parts.push('[' + aLbl + '][' + k + ':a]acrossfade=d=' + TD + '[ax' + k + ']');
+        vLbl = 'vx' + k; aLbl = 'ax' + k;
+        acc = acc + segs[k].duration - TD;
+      }
+      args.push('-filter_complex', parts.join(';'), '-map', '[' + vLbl + ']', '-map', '[' + aLbl + ']',
+        '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-ar', '44100', '-ac', '2', joined);
+      await run(FFMPEG, args, 20 * 60 * 1000);
+    } else {
+      const listFile = path.join(workDir, 'list.txt');
+      fs.writeFileSync(listFile, segs.map((s) => "file '" + s.file.replace(/'/g, "'\\''") + "'").join('\n'));
+      await run(FFMPEG, ['-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', joined]);
+    }
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const outName = project.id + '_' + stamp + '.mp4';
@@ -123,7 +166,6 @@ async function exportProject(project, editCfg) {
 
     const filters = [];
     let vLabel = '0:v';
-    const plan = project.editPlan || null;
     if (n) {
       const esc = srtPath.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
       const size = (plan && plan.subtitle && plan.subtitle.fontSize) || editCfg.subtitleFontSize || 54;
@@ -167,7 +209,8 @@ async function exportProject(project, editCfg) {
 }
 
 // 成片后处理工具（FFmpeg 技能库的可执行子集）：封面截取 / 响度标准化 / 压缩分享版
-async function exportTool(rec, tool) {
+async function exportTool(rec, tool, params) {
+  params = params || {};
   const src = path.join(store.exportsDir(), rec.file);
   if (!fs.existsSync(src)) throw new Error('成片文件不存在');
   const base = rec.file.replace(/\.mp4$/i, '');
@@ -198,6 +241,84 @@ async function exportTool(rec, tool) {
     if (!vf) throw new Error('未知调色预设：' + id);
     const out = base + '_grade-' + id + '.mp4';
     await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: false };
+  }
+  if (tool === 'trim') {
+    const start = Math.max(0, Number(params.start) || 0);
+    const end = Number(params.end) || 0;
+    if (!(end > start)) throw new Error('裁剪区间不对：结束秒要大于开始秒');
+    const out = base + '_trim.mp4';
+    await run(FFMPEG, ['-y', '-ss', String(start), '-i', src, '-t', String(end - start), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: false };
+  }
+  if (tool === 'speed') {
+    const rate = [0.5, 0.75, 1.25, 1.5, 2].includes(Number(params.rate)) ? Number(params.rate) : 1.5;
+    const out = base + '_speed' + String(rate).replace('.', 'p') + 'x.mp4';
+    await run(FFMPEG, ['-y', '-i', src, '-filter_complex', '[0:v]setpts=PTS/' + rate + '[v];[0:a]atempo=' + rate + '[a]', '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: false };
+  }
+  if (tool === 'flip') {
+    const vf = params.mode === 'v' ? 'vflip' : 'hflip';
+    const out = base + '_flip' + (params.mode === 'v' ? 'V' : 'H') + '.mp4';
+    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: false };
+  }
+  if (tool === 'rotate') {
+    const deg = [90, 180, 270].includes(Number(params.deg)) ? Number(params.deg) : 90;
+    const vf = deg === 90 ? 'transpose=1' : deg === 270 ? 'transpose=2' : 'hflip,vflip';
+    const out = base + '_rot' + deg + '.mp4';
+    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: false };
+  }
+  if (tool === 'aspect') {
+    const to = ['9:16', '16:9', '1:1'].includes(params.to) ? params.to : '16:9';
+    const cv = canvas(to);
+    const vf = 'split[a][b];[a]scale=' + cv.w + ':' + cv.h + ':force_original_aspect_ratio=increase,crop=' + cv.w + ':' + cv.h + ',boxblur=20:5[bg];[b]scale=' + cv.w + ':' + cv.h + ':force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p';
+    const out = base + '_' + to.replace(':', 'x') + '.mp4';
+    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: false };
+  }
+  if (tool === 'gif') {
+    const out = base + '.gif';
+    await run(FFMPEG, ['-y', '-i', src, '-vf', 'fps=12,scale=540:-1:flags=lanczos', '-loop', '0', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: true };
+  }
+  if (tool === 'audio') {
+    const out = base + '.mp3';
+    await run(FFMPEG, ['-y', '-i', src, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: false };
+  }
+  if (tool === 'watermark') {
+    const text = String(params.text || '').trim();
+    if (!text) throw new Error('先输入水印文字');
+    const fonts = process.platform === 'win32'
+      ? ['C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/simhei.ttf', 'C:/Windows/Fonts/msyh.ttf']
+      : process.platform === 'darwin'
+        ? ['/System/Library/Fonts/PingFang.ttc', '/System/Library/Fonts/STHeiti Medium.ttc']
+        : ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'];
+    const font = fonts.find((f) => fs.existsSync(f));
+    if (!font) throw new Error('这台机器上没找到可用字体文件，文字水印用不了');
+    const escText = text.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'").replace(/%/g, '\\%');
+    const escFont = font.replace(/:/g, '\\:');
+    const vf = "drawtext=fontfile='" + escFont + "':text='" + escText + "':fontcolor=white:fontsize=44:borderw=2:bordercolor=black@0.55:x=w-tw-24:y=24";
+    const out = base + '_wm.mp4';
+    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
+    return { file: out, isImage: false };
+  }
+  if (tool === 'custom') {
+    const tpl = String(params.cmd || '');
+    if (!tpl.includes('{in}') || !tpl.includes('{out}')) throw new Error('自定义命令要用 {in} 和 {out} 占位');
+    const out = base + '_custom.mp4';
+    const outPath = path.join(store.exportsDir(), out);
+    const q = (x) => '"' + String(x).replace(/"/g, '') + '"';
+    const cmdline = tpl.replace(/\{in\}/g, q(src)).replace(/\{out\}/g, q(outPath)).replace(/^\s*ffmpeg\b/i, q(FFMPEG));
+    await new Promise((resolve, reject) => {
+      exec(cmdline, { timeout: 20 * 60 * 1000, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err) reject(new Error('自定义命令失败：' + String(stderr || err.message).slice(-600)));
+        else resolve();
+      });
+    });
+    if (!fs.existsSync(outPath)) throw new Error('命令跑完了但没生成输出文件，检查 {out} 写对没有');
     return { file: out, isImage: false };
   }
   throw new Error('未知工具：' + tool);

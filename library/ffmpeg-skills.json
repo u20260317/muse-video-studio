@@ -1,1 +1,132 @@
-[{"cmd":"ffmpeg -i {in} -vf \"split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];[b]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2\" -c:a copy {out}","name":"横转竖 9:16（模糊背景填充）","scene":"横屏素材发 Shorts，不裁主体、不用黑边"},{"cmd":"ffmpeg -i {in} -vf \"subtitles={srt}:force_style='FontSize=54,PrimaryColour=&HFFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=80'\" -c:a copy {out}","name":"SRT 字幕烧录（硬字幕）","scene":"平台不显示外挂字幕时，把字幕烧进画面"},{"cmd":"ffmpeg -i {in} -af loudnorm=I=-14:TP=-1:LRA=11 -c:v copy {out}","name":"响度标准化 -14 LUFS","scene":"YouTube/Shorts 响度规范，避免忽大忽小（本应用成片工具箱可一键执行）"},{"cmd":"ffmpeg -ss 1 -i {in} -frames:v 1 -q:v 3 {out}.jpg","name":"封面帧截取","scene":"从成片截一帧做封面（本应用成片工具箱可一键执行）"},{"cmd":"ffmpeg -i {in} -vf scale=720:-2 -c:v libx264 -preset veryfast -crf 28 -c:a aac -b:a 96k {out}","name":"压缩分享版 720p","scene":"发微信/群里预览的小体积版本（本应用成片工具箱可一键执行）"},{"cmd":"ffmpeg -i {in} -filter_complex \"[0:v]reverse[r];[0:v][r]concat=n=2:v=1:a=0\" -c:a aac {out}","name":"无缝循环（正放+倒放拼接）","scene":"Shorts 循环播放无跳帧感，适合氛围类内容"},{"cmd":"ffmpeg -i {in} -filter:v \"setpts=2.0*PTS\" -filter:a \"atempo=0.5\" {out}","name":"慢动作 0.5x（保音调）","scene":"强调瞬间；2x 加速把 setpts 改 0.5、atempo 改 2.0"},{"cmd":"ffmpeg -i {in} -vn -c:a libmp3lame -q:a 2 {out}.mp3","name":"提取音频 MP3","scene":"扒 BGM、做播客素材、音频存档"},{"cmd":"ffmpeg -i {in} -movflags +faststart -pix_fmt yuv420p -vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\" {out}","name":"GIF 转 MP4","scene":"动图转平台兼容的短视频"},{"cmd":"ffmpeg -f concat -safe 0 -i list.txt -c copy {out}","name":"同编码无损拼接","scene":"多段同参数 MP4 直接拼，不重编码（list.txt 每行一个 file '路径')"},{"cmd":"ffmpeg -i {in} -vf \"transpose=1\" -c:a copy {out}","name":"旋转校正 90°","scene":"手机拍反的素材转正（transpose=1 顺时针，=2 逆时针）"},{"cmd":"ffmpeg -i {in} -i logo.png -filter_complex \"[1:v]scale=120:-1[wm];[0:v][wm]overlay=W-w-24:H-h-24\" -c:a copy {out}","name":"图片水印（右下角）","scene":"品牌标识/账号名水印，距边 24px"}]
+[
+ {
+  "cmd": "ffmpeg -i {in} -vf \"split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];[b]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2\" -c:a copy {out}",
+  "name": "横转竖 9:16（模糊背景填充）",
+  "scene": "横屏素材发 Shorts，不裁主体、不用黑边"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -vf \"subtitles={srt}:force_style='FontSize=54,PrimaryColour=&HFFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=80'\" -c:a copy {out}",
+  "name": "SRT 字幕烧录（硬字幕）",
+  "scene": "平台不显示外挂字幕时，把字幕烧进画面"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -af loudnorm=I=-14:TP=-1:LRA=11 -c:v copy {out}",
+  "name": "响度标准化 -14 LUFS",
+  "scene": "YouTube/Shorts 响度规范，避免忽大忽小（本应用成片工具箱可一键执行）"
+ },
+ {
+  "cmd": "ffmpeg -ss 1 -i {in} -frames:v 1 -q:v 3 {out}.jpg",
+  "name": "封面帧截取",
+  "scene": "从成片截一帧做封面（本应用成片工具箱可一键执行）"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -vf scale=720:-2 -c:v libx264 -preset veryfast -crf 28 -c:a aac -b:a 96k {out}",
+  "name": "压缩分享版 720p",
+  "scene": "发微信/群里预览的小体积版本（本应用成片工具箱可一键执行）"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -filter_complex \"[0:v]reverse[r];[0:v][r]concat=n=2:v=1:a=0\" -c:a aac {out}",
+  "name": "无缝循环（正放+倒放拼接）",
+  "scene": "Shorts 循环播放无跳帧感，适合氛围类内容"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -filter:v \"setpts=2.0*PTS\" -filter:a \"atempo=0.5\" {out}",
+  "name": "慢动作 0.5x（保音调）",
+  "scene": "强调瞬间；2x 加速把 setpts 改 0.5、atempo 改 2.0"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -vn -c:a libmp3lame -q:a 2 {out}.mp3",
+  "name": "提取音频 MP3",
+  "scene": "扒 BGM、做播客素材、音频存档"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -movflags +faststart -pix_fmt yuv420p -vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\" {out}",
+  "name": "GIF 转 MP4",
+  "scene": "动图转平台兼容的短视频"
+ },
+ {
+  "cmd": "ffmpeg -f concat -safe 0 -i list.txt -c copy {out}",
+  "name": "同编码无损拼接",
+  "scene": "多段同参数 MP4 直接拼，不重编码（list.txt 每行一个 file '路径')"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -vf \"transpose=1\" -c:a copy {out}",
+  "name": "旋转校正 90°",
+  "scene": "手机拍反的素材转正（transpose=1 顺时针，=2 逆时针）"
+ },
+ {
+  "cmd": "ffmpeg -i {in} -i logo.png -filter_complex \"[1:v]scale=120:-1[wm];[0:v][wm]overlay=W-w-24:H-h-24\" -c:a copy {out}",
+  "name": "图片水印（右下角）",
+  "scene": "品牌标识/账号名水印，距边 24px"
+ },
+ {
+  "name": "竖屏转横屏（模糊背景填充）",
+  "scene": "竖屏发 B 站/YouTube 横屏版，主体居中不裁切",
+  "cmd": "ffmpeg -i {in} -vf \"split[a][b];[a]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,boxblur=20:5[bg];[b]scale=1920:1080:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2\" -c:a copy {out}"
+ },
+ {
+  "name": "画中画（右下角小窗）",
+  "scene": "主画面 + 角落小窗（解说/反应镜头），小窗宽 480",
+  "cmd": "ffmpeg -i {in} -i pip.mp4 -filter_complex \"[1:v]scale=480:-2[pip];[0:v][pip]overlay=W-w-24:H-h-24\" -c:a copy {out}"
+ },
+ {
+  "name": "左右分屏对比",
+  "scene": "两个视频并排对比（原片 vs 调色后等）",
+  "cmd": "ffmpeg -i a.mp4 -i b.mp4 -filter_complex \"[0:v]scale=960:960:force_original_aspect_ratio=increase,crop=960:960[l];[1:v]scale=960:960:force_original_aspect_ratio=increase,crop=960:960[r];[l][r]hstack\" -c:a copy {out}"
+ },
+ {
+  "name": "音频淡入淡出",
+  "scene": "开头 1 秒淡入、结尾 2 秒淡出（st/d 按总时长改）",
+  "cmd": "ffmpeg -i {in} -af \"afade=t=in:st=0:d=1,afade=t=out:st=28:d=2\" -c:v copy {out}"
+ },
+ {
+  "name": "人声降噪",
+  "scene": "afftdn 轻度降噪，适合口播/祝福语录音",
+  "cmd": "ffmpeg -i {in} -af \"afftdn=nf=-25\" -c:v copy {out}"
+ },
+ {
+  "name": "变速不变调",
+  "scene": "1.25 倍速赶进度、0.8 倍速沉浸感，音调保持",
+  "cmd": "ffmpeg -i {in} -filter_complex \"[0:v]setpts=PTS/1.25[v];[0:a]atempo=1.25[a]\" -map \"[v]\" -map \"[a]\" {out}"
+ },
+ {
+  "name": "Ken Burns 推拉（图片转视频）",
+  "scene": "静态图缓慢推近，祝福卡/照片视频常用",
+  "cmd": "ffmpeg -loop 1 -i img.jpg -vf \"scale=2160:3840,zoompan=z='min(zoom+0.001,1.3)':d=150:s=1080x1920:fps=30\" -t 5 -c:v libx264 -pix_fmt yuv420p {out}"
+ },
+ {
+  "name": "跑马灯字幕",
+  "scene": "底部滚动字幕（drawtext 需字体文件，路径按系统改）",
+  "cmd": "ffmpeg -i {in} -vf \"drawtext=fontfile='C\\:/Windows/Fonts/msyh.ttc':text='关注我，每天一条祝福视频':fontsize=40:fontcolor=white:borderw=2:x=w-mod(t*120\\,w+text_w):y=h-80\" -c:a copy {out}"
+ },
+ {
+  "name": "波形音频视频",
+  "scene": "把音频做成波形动画视频（播客/祝福语音频可视化）",
+  "cmd": "ffmpeg -i audio.mp3 -filter_complex \"[0:a]showwaves=s=1080x1920:mode=line:colors=gold[v]\" -map \"[v]\" -map 0:a -shortest {out}"
+ },
+ {
+  "name": "GIF 高质量两步法",
+  "scene": "先生成调色板再出 GIF，色彩明显更好",
+  "cmd": "ffmpeg -i {in} -vf \"fps=12,scale=540:-1:flags=lanczos,palettegen\" -y pal.png && ffmpeg -i {in} -i pal.png -filter_complex \"fps=12,scale=540:-1:flags=lanczos[x];[x][1:v]paletteuse\" {out}.gif"
+ },
+ {
+  "name": "九宫格截图拼图",
+  "scene": "抽 9 帧拼成一张九宫格封面/预览图",
+  "cmd": "ffmpeg -i {in} -vf \"fps=1/4,scale=360:640,tile=3x3\" -frames:v 1 {out}.jpg"
+ },
+ {
+  "name": "去黑边（自动裁切）",
+  "scene": "cropdetect 先测黑边参数，再按测得值裁切重编",
+  "cmd": "ffmpeg -i {in} -vf cropdetect -f null - （看日志 crop= 值）→ ffmpeg -i {in} -vf \"crop=1080:1440:0:240\" -c:a copy {out}"
+ },
+ {
+  "name": "老电视/复古噪点",
+  "scene": "加噪点+暗角+去饱和，怀旧氛围",
+  "cmd": "ffmpeg -i {in} -vf \"noise=alls=18:allf=t,eq=saturation=0.75:contrast=1.05,vignette=PI/4\" -c:a copy {out}"
+ },
+ {
+  "name": "批量加片头",
+  "scene": "片头 intro.mp4 与正片拼接（两段需同编码参数，先各自归一化）",
+  "cmd": "ffmpeg -f concat -safe 0 -i list.txt -c copy {out}（list.txt 两行：file 'intro.mp4' / file 'main.mp4'）"
+ }
+]
