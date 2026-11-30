@@ -192,7 +192,7 @@ function render() {
   const ee = $('exportEmpty');
   if (ee) ee.classList.toggle('hidden', state.exports.length > 0);
   const edh2 = $('exportsDirHint');
-  if (edh2 && state.exportsDir) edh2.textContent = '📁 输出文件夹：' + state.exportsDir;
+  if (edh2 && state.exportsDir) { edh2.textContent = '📁 输出文件夹：' + (state.exportsDirRel || state.exportsDir); edh2.title = state.exportsDir; }
   for (const ex of state.exports) {
     const card = document.createElement('div');
     card.className = 'export-card';
@@ -332,7 +332,7 @@ function render() {
     } else dEl.classList.add('hidden');
   }
   const edh = $('exportsDirHint');
-  if (edh && state.exportsDir) { edh.textContent = '📁 ' + state.exportsDir; edh.title = state.exportsDir; }
+  if (edh && state.exportsDir) { edh.textContent = '📁 ' + (state.exportsDirRel || state.exportsDir); edh.title = state.exportsDir; }
     $('projAspect').textContent = p.aspect + (p.aspect === '9:16' ? ' · Shorts' : '');
   $('bgmName').textContent = p.bgmFile ? '已设置 BGM' : '';
   const pt = $('projTts');

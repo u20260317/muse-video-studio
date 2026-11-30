@@ -304,6 +304,7 @@ function startServer() {
       MVS_UPSTREAM_STATUS_FILE: upstreamStatusFile(),
       MVS_SYSTEM_PROXY: systemProxyUrl() || '',
       MVS_EXE_PATH: process.execPath,
+      MVS_APP_ROOT: app.isPackaged ? path.dirname(process.execPath) : path.join(__dirname, '..'),
       MVS_VENV_PY: process.platform === 'win32' ? path.join(upstreamRuntimeDir(), '.venv', 'Scripts', 'python.exe') : path.join(upstreamRuntimeDir(), '.venv', 'bin', 'python'),
       MVS_MCP_PATH: app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked', 'mcp', 'server.js') : path.join(__dirname, '..', 'mcp', 'server.js'),
       MVS_UPSTREAM_LOG_FILES: [setupLogFile(), upstreamLogFile(), platformLogFile()].join(path.delimiter),

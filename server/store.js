@@ -5,6 +5,15 @@ const path = require('path');
 
 // 桌面版（Electron）会通过 MVS_DATA_DIR 把数据目录指到 userData（可写），脚本版默认用项目内 data/
 const DATA_DIR = process.env.MVS_DATA_DIR || path.join(__dirname, '..', 'data');
+// 程序根目录（exe 所在目录）：所有路径运行时相对它现算，不写死绝对路径，整个文件夹搬到任何盘/系统都能用
+const APP_ROOT = process.env.MVS_APP_ROOT || path.dirname(process.env.MVS_EXE_PATH || process.execPath);
+function resolveDirSetting(d) { return path.isAbsolute(d) ? d : path.join(APP_ROOT, d); }
+function toRelativeDir(abs) {
+  try {
+    const rel = path.relative(APP_ROOT, abs);
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : '';
+  } catch { return ''; }
+}
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
 function defaultDb() {
@@ -70,9 +79,9 @@ function uid(prefix) {
 function exportsDir() {
   load();
   const d = db && db.settings && typeof db.settings.exportsDir === 'string' ? db.settings.exportsDir.trim() : '';
-  const dir = d || path.join(DATA_DIR, 'exports');
+  const dir = d ? resolveDirSetting(d) : path.join(DATA_DIR, 'exports');
   try { fs.mkdirSync(dir, { recursive: true }); } catch {}
   return dir;
 }
 
-module.exports = { load, save, uid, DATA_DIR, exportsDir };
+module.exports = { load, save, uid, DATA_DIR, exportsDir, APP_ROOT, toRelativeDir };

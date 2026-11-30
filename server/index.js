@@ -124,6 +124,7 @@ async function handleApi(req, res, parts) {
       upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
       upstreamStatus: readUpstreamStatus(),
       exportsDir: store.exportsDir(),
+      exportsDirRel: store.toRelativeDir(store.exportsDir()),
       systemProxy: process.env.MVS_SYSTEM_PROXY || '',
     });
   }
@@ -227,7 +228,11 @@ async function handleApi(req, res, parts) {
     const body = await readJson(req);
     if (typeof body.upstreamBaseUrl === 'string' && body.upstreamBaseUrl.trim()) db.settings.upstreamBaseUrl = body.upstreamBaseUrl.trim();
     if (typeof body.upstreamApiKey === 'string' && body.upstreamApiKey.trim()) db.settings.upstreamApiKey = body.upstreamApiKey.trim();
-    if (typeof body.exportsDir === 'string') db.settings.exportsDir = body.exportsDir.trim().slice(0, 300);
+    if (typeof body.exportsDir === 'string') {
+      let v = body.exportsDir.trim().slice(0, 300);
+      if (v && path.isAbsolute(v)) { const rel = store.toRelativeDir(v); if (rel) v = rel; }
+      db.settings.exportsDir = v;
+    }
     if (typeof body.ttsVoice === 'string' && require('./tts').VOICES.some((v) => v.id === body.ttsVoice)) db.settings.ttsVoice = body.ttsVoice;
     if (body.agentPrompts && typeof body.agentPrompts === 'object') {
       const keys = agents.AGENT_DEFS.map((x) => x.key);
