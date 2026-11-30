@@ -219,6 +219,7 @@ async function startUpstreamInBackground(py, key) {
     stdio: ['ignore', outLog, outLog],
     windowsHide: true,
   });
+  for (let i = 1; i <= 6; i++) setTimeout(() => backfillAccountProxies(), i * 5000);
   upstreamProc.on('exit', (code) => setUpstreamStatus('exited', '引擎进程已退出（code ' + code + '），点「刷新日志」看引擎日志定位。'));
   if (process.platform === 'win32' && !chromiumPath) {
     setUpstreamStatus('started', '引擎已启动，但没在常见位置找到 Chrome/Chromium/Edge，生成时会报「Chromium 启动失败」。用菜单「上游 → 选择浏览器程序」指定你平时用的浏览器 exe 即可。');
@@ -375,6 +376,53 @@ function openAccountWindow(acc) {
   win.loadURL('https://muse.ai');
 }
 
+function systemProxyUrl() {
+  const u = (detectProxyEnv().HTTP_PROXY || '').trim();
+  if (!u) return '';
+  try {
+    const h = new URL(u).hostname;
+    if (h === '127.0.0.1' || h === 'localhost' || h === '::1') return u;
+  } catch {}
+  return '';
+}
+
+function engineRequest(method, pathname, body) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : JSON.stringify(body);
+    const req = http.request({
+      host: '127.0.0.1', port: UPSTREAM_PORT, path: pathname, method,
+      headers: { 'Content-Type': 'application/json', ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}), Authorization: 'Bearer ' + (upstreamKey || '') },
+      timeout: 20000,
+    }, (res) => {
+      let buf = '';
+      res.on('data', (d) => { buf += d; });
+      res.on('end', () => { try { resolve({ status: res.statusCode, json: JSON.parse(buf) }); } catch { resolve({ status: res.statusCode, json: null }); } });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('请求超时')));
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
+// 本机代理（如 NekoRay/Clash 在 127.0.0.1）是访问 muse.ai 的唯一通道时，
+// 账号池里的账号必须带上这个代理，否则引擎浏览器直连 muse.ai 永远连不上。
+async function backfillAccountProxies() {
+  const proxyUrl = systemProxyUrl();
+  if (!proxyUrl || !upstreamKey) return;
+  try {
+    const r = await engineRequest('GET', '/admin/accounts');
+    if (!r.json) return;
+    const accs = Array.isArray(r.json.accounts) ? r.json.accounts : (Array.isArray(r.json) ? r.json : []);
+    const labels = new Set(loadAccounts().map((a) => a.label));
+    for (const a of accs) {
+      if (a && !a.proxy && labels.has(a.label)) {
+        await engineRequest('PATCH', '/admin/accounts/' + a.id, { proxy: { server: proxyUrl } });
+      }
+    }
+  } catch {}
+}
+
 function postToEngine(pathname, body) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
@@ -404,7 +452,9 @@ async function syncAccountToPool(acc, opts) {
       return false;
     }
     const header = cookies.map((c) => c.name + '=' + c.value).join('; ');
-    const r = await postToEngine('/admin/accounts', { label: acc.label, cookie_header: header });
+    const proxyUrl = systemProxyUrl();
+    const r = await postToEngine('/admin/accounts', { label: acc.label, cookie_header: header, ...(proxyUrl ? { proxy: { server: proxyUrl } } : {}) });
+    backfillAccountProxies();
     if (r.status === 200 && r.json) {
       const list = loadAccounts();
       const found = list.find((a) => a.id === acc.id);
