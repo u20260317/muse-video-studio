@@ -182,8 +182,41 @@ throw new Error(who + ' 返回的 JSON 格式损坏（自动修复后仍无法�
 }
 function extractJsonArray(text) {
 const a = text.indexOf('['), b = text.lastIndexOf(']');
-if (a < 0 || b <= a) throw new Error('分镜 Agent 没有返回 JSON 数组，原文前 200 字：' + text.slice(0, 200));
-return parseJsonLoose(text.slice(a, b + 1), '分镜 Agent');
+if (a < 0) throw new Error('分镜 Agent 没有返回 JSON 数组，原文前 200 字：' + text.slice(0, 200));
+if (b > a) {
+  try { return parseJsonLoose(text.slice(a, b + 1), '分镜 Agent'); } catch {}
+}
+// 抢救模式：整段解析失败（深处坏引号/返回被截断）时，逐个提取顶层对象解析，能救几个用几个
+const salvaged = salvageJsonArray(text);
+if (salvaged.length) { salvaged._partial = true; return salvaged; }
+throw new Error('分镜 Agent 返回的 JSON 无法解析（自动修复与抢救均失败），原文前 200 字：' + text.slice(0, 200));
+}
+function salvageJsonArray(text) {
+const a = text.indexOf('[');
+if (a < 0) return [];
+const out = [];
+let depth = 0, start = -1, inStr = false, esc = false;
+for (let i = a + 1; i < text.length; i++) {
+  const ch = text[i];
+  if (inStr) {
+    if (esc) esc = false;
+    else if (ch === '\\') esc = true;
+    else if (ch === '"') inStr = false;
+    continue;
+  }
+  if (ch === '"') { inStr = true; continue; }
+  if (ch === '{') { if (depth === 0) start = i; depth++; }
+  else if (ch === '}') {
+    depth--;
+    if (depth === 0 && start >= 0) {
+      try { out.push(parseJsonLoose(text.slice(start, i + 1), '分镜 Agent')); } catch {}
+      start = -1;
+    }
+    if (depth < 0) depth = 0;
+  }
+  else if (ch === ']' && depth === 0) break;
+}
+return out;
 }
 function extractJsonObject(text, who) {
 const a = text.indexOf('{'), b = text.lastIndexOf('}');
@@ -223,14 +256,19 @@ const raw = await upstream.chatTagged('storyboard', [
 { role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + refNoteFor(project)},
 ], 420000);
 
-let arr;
-try { arr = extractJsonArray(raw); } catch {
+let arr = null;
+try { arr = extractJsonArray(raw); } catch { arr = null; }
+if (!arr || arr._partial) {
 const raw2 = await upstream.chatTagged('storyboard', [
 { role: 'system', content: sysFor('storyboard', STORYBOARD_SYS) },
-{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + '\n\n注意：上一次输出的 JSON 无法解析。这次必须只输出严格合法的 JSON 数组：字符串内的英文引号一律用 \" 转义，字符串内禁止真实换行，不要尾随逗号。' },
+{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + refNoteFor(project) + '\n\n注意：上一次输出的 JSON 无法解析。这次必须只输出严格合法的 JSON 数组：字符串内的英文引号一律用 \" 转义，字符串内禁止真实换行，不要尾随逗号。' },
 ], 420000);
-arr = extractJsonArray(raw2);
+let arr2 = null;
+try { arr2 = extractJsonArray(raw2); } catch { arr2 = null; }
+if (arr2 && (!arr2._partial || !arr || arr2.length > arr.length)) arr = arr2;
+if (!arr) throw new Error('分镜 Agent 返回的 JSON 格式损坏（自动修复后仍无法解析），请重试一次');
 }
+const sbPartial = !!arr._partial;
 const shots = arr.filter((s) => s && s.prompt).slice(0, 10).map((s) => ({
 prompt: String(s.prompt).slice(0, 2000),
 caption: String(s.caption || '').slice(0, 60),
@@ -240,7 +278,7 @@ holdSec: 4,
 refShotId: null,
 }));
 if (!shots.length) throw new Error('分镜 Agent 返回了空镜头列表');
-return { outline, visualBible, shots, skillName: skill? skill.name: null};
+return { outline, visualBible, shots, skillName: skill? skill.name: null, partial: sbPartial };
 }
 
 async function reviewStoryboard(outline, shots) {
@@ -439,4 +477,4 @@ const AGENT_DEFS = [
   { key: 'pubcopy', name: '发布文案 Copywriter', desc: '按各平台调性一键生成标题/描述/#话题（抖音钩子、B站长标题、小红书 emoji、YouTube 英文 SEO 等）', def: PUBCOPY_SYS },
 ];
 
-module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, planForTopic, optimizePrompts, repairShots, generatePublishCopy, SHOT_FORMULA, AGENT_DEFS };
+module.exports = { loadLibrary, generateStoryboard, polishPrompt, reviewStoryboard, editPlan, planForTopic, optimizePrompts, repairShots, generatePublishCopy, SHOT_FORMULA, AGENT_DEFS, _parse: { extractJsonArray, salvageJsonArray } };

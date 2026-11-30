@@ -118,6 +118,7 @@ async function runSmartProject(projectId, opts) {
       store.save();
     }
     note('✍️ 分镜完成：' + result.shots.length + ' 个镜头' + (result.skillName ? '（技能包：' + result.skillName + '）' : ''));
+    if (result.partial) note('⚠️ 分镜 JSON 局部损坏，已抢救出 ' + result.shots.length + ' 个完整镜头继续生产（坏镜头已舍弃）');
 
     // 3) 审片门禁 + 回炉（动态轮数：该技能包历史平均分偏低时放宽到 3 轮）
     const THRESHOLD = 75;

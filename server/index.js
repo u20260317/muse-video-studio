@@ -145,6 +145,41 @@ async function handleApi(req, res, parts) {
     const text = files.map((f) => '===== ' + path.basename(f) + ' =====\n' + tailLines(f, 80)).join('\n');
     return send(res, 200, { text: text || '（无日志文件）' });
   }
+  if (a === 'workflows' && b === 'export' && req.method === 'GET') {
+    const wf = {
+      kind: 'muse-video-studio-workflow', version: 1, exportedAt: new Date().toISOString(),
+      name: '我的生产工作流',
+      settings: { ttsVoice: db.settings.ttsVoice || null },
+      agentPrompts: db.settings.agentPrompts || {},
+      libraryCustom: db.libraryCustom || [],
+      decisionPolicy: { reviewThreshold: 75, note: '审片门禁/回炉轮数/失败重试/经验库调用为决策引擎内置策略，随软件版本迭代；本文件承载可移植的配方层：Agent 提示词、自定义素材库、配音音色。' },
+    };
+    return send(res, 200, wf);
+  }
+  if (a === 'workflows' && b === 'import' && req.method === 'POST') {
+    const body = await readJson(req);
+    const wf = body && body.workflow ? body.workflow : body;
+    if (!wf || wf.kind !== 'muse-video-studio-workflow') return send(res, 400, { error: '不是 Muse Video Studio 工作流文件（.json）' });
+    const applied = [];
+    if (wf.agentPrompts && typeof wf.agentPrompts === 'object') {
+      const keys = agents.AGENT_DEFS.map((x) => x.key);
+      const cur = { ...(db.settings.agentPrompts || {}) };
+      for (const k of keys) {
+        if (typeof wf.agentPrompts[k] === 'string' && wf.agentPrompts[k].trim()) { cur[k] = wf.agentPrompts[k].slice(0, 12000); applied.push('提示词:' + k); }
+      }
+      db.settings.agentPrompts = cur;
+    }
+    if (wf.settings && typeof wf.settings.ttsVoice === 'string' && require('./tts').VOICES.some((v) => v.id === wf.settings.ttsVoice)) { db.settings.ttsVoice = wf.settings.ttsVoice; applied.push('配音音色'); }
+    if (Array.isArray(wf.libraryCustom)) {
+      let n = 0;
+      for (const item of wf.libraryCustom) {
+        if (item && item.cat && item.item && !db.libraryCustom.some((x) => x.id === item.id)) { db.libraryCustom.push(item); n++; }
+      }
+      if (n) applied.push('自定义素材 ' + n + ' 条');
+    }
+    store.save();
+    return send(res, 200, { ok: true, applied });
+  }
   if (a === 'settings' && b === 'test' && req.method === 'POST') {
     return send(res, 200, await upstream.health());
   }

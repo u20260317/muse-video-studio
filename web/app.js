@@ -1216,6 +1216,31 @@ function renderProxyPanel(accs) {
 $('btnRefreshPool').onclick = loadPoolAccounts;
 $('btnOpenPool').onclick = () => window.open(((state && state.settings.upstreamBaseUrl) || 'http://127.0.0.1:18610') + '/admin', '_blank');
 
+const btnExportWorkflow = $('btnExportWorkflow');
+if (btnExportWorkflow) btnExportWorkflow.onclick = async () => {
+  try {
+    const wf = await api('GET', '/api/workflows/export');
+    const blob = new Blob([JSON.stringify(wf, null, 2)], { type: 'application/json' });
+    const aEl = document.createElement('a');
+    aEl.href = URL.createObjectURL(blob);
+    aEl.download = 'mvs-workflow.json';
+    aEl.click();
+    setTimeout(() => URL.revokeObjectURL(aEl.href), 4000);
+    toast('工作流已导出：mvs-workflow.json');
+  } catch (e) { toast(e.message, true); }
+};
+const workflowInput = $('workflowInput');
+if (workflowInput) workflowInput.onchange = async () => {
+  const f = workflowInput.files[0];
+  if (!f) return;
+  try {
+    const wf = JSON.parse(await f.text());
+    const r = await api('POST', '/api/workflows/import', { workflow: wf });
+    toast('工作流已导入：' + ((r.applied || []).join('、') || '无可应用内容'));
+    refresh();
+  } catch (e) { toast('导入失败：' + e.message, true); }
+  workflowInput.value = '';
+};
 $('btnSaveSettings').onclick = async () => {
   try {
     await api('POST', '/api/settings', { upstreamBaseUrl: $('setBase').value, upstreamApiKey: $('setKey').value, exportsDir: $('setExportsDir').value.trim(), ttsVoice: $('setTtsVoice').value });
