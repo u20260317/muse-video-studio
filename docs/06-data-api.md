@@ -49,3 +49,12 @@
 ## 工作流文件
 
 导出格式 `{kind: 'muse-video-studio-workflow', version: 1, agentPrompts, libraryCustom, ttsVoice}`；导入时校验 kind、Agent 提示词白名单与长度（≤12000 字/个）。
+
+## 升级与数据迁移
+
+全部用户数据只在一个地方：`<程序目录>/MuseVideoStudio-Data/`（含 userData/data/db.json、记忆库 memory.db、日志、引擎 venv）。升级只有两种正确姿势：
+
+1. **覆盖解压**：新版解压到旧版位置，文件覆盖，`MuseVideoStudio-Data` 不动。
+2. **换新文件夹**：把旧版的 `MuseVideoStudio-Data` 整个复制到新版程序目录（与 exe 同级）再启动。
+
+反例：解压到新文件夹又不搬数据夹——程序会走首启逻辑（从 %APPDATA% 旧位置一次性迁移，老数据多半不在那），看起来像「数据丢了」。排障时先确认 exe 同级有没有 `MuseVideoStudio-Data`、里面的 db.json 是不是最新。

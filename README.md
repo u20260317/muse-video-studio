@@ -73,6 +73,15 @@
 
 环境要求：Python 3.11+、Chrome（引擎运行需要）。
 
+### 升级到新版本
+
+从 [Releases](https://github.com/u20260317/muse-video-studio/releases) 下载新版 zip 后，二选一：
+
+1. **覆盖解压（推荐）**：把新版解压到旧版所在位置，让新文件覆盖旧文件——`MuseVideoStudio-Data` 文件夹原样保留，账号、项目、记忆库、设置全都在。
+2. **解压到新文件夹**：先把旧版的 `MuseVideoStudio-Data` 整个文件夹复制到新版程序目录（和 `Muse Video Studio.exe` 放一起），再启动新版。
+
+⚠️ 升级时不要删 `MuseVideoStudio-Data`：它是唯一的数据所在（账号、项目、成片记录、记忆库 memory.db 都在里面），删了等于清空全部数据。
+
 ### 从源码运行
 
 ```bash
