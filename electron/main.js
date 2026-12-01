@@ -460,6 +460,20 @@ function openAccountWindow(acc) {
   }, 8000);
   win.on('closed', () => { clearInterval(watcher); accountWindows.delete(acc.id); });
   accountWindows.set(acc.id, win);
+  // 加载失败别静默空白（断网/代理没开时最常见）：显示中文错误页 + 重新加载入口（v0.14.1）
+  win.webContents.on('did-fail-load', (e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    if (!/^https:\/\/muse\.ai/.test(validatedURL || '')) return;
+    const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+      + 'body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#160a2a;color:#e8dcc0;font-family:sans-serif}'
+      + '.box{text-align:center;max-width:420px;padding:32px;border:1px solid rgba(212,175,55,.5);border-radius:14px}'
+      + 'h2{color:#d4af37;margin:0 0 12px;font-size:20px}p{line-height:1.7;font-size:14px;color:#bfae8d}'
+      + 'a{display:inline-block;margin-top:16px;padding:10px 28px;border-radius:999px;background:linear-gradient(180deg,#e9c860,#b98a1e);color:#241203;text-decoration:none;font-weight:700}'
+      + '</style></head><body><div class="box"><h2>页面加载失败</h2>'
+      + '<p>muse.ai 没打开（' + errorDescription + '）。<br>多半是网络或代理问题：确认你的代理软件（如 NekoRay）开着、节点可用，再点重新加载。</p>'
+      + '<a href="https://muse.ai">重新加载</a></div></body></html>';
+    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  });
   win.loadURL('https://muse.ai');
 }
 
@@ -974,11 +988,14 @@ function createBall() {
   ballWindow = new BrowserWindow({
     width: 68, height: 68, x: Math.round(pos.x), y: Math.round(pos.y),
     frame: false, transparent: true, resizable: false, movable: false,
-    alwaysOnTop: true, skipTaskbar: true, hasShadow: false,
+    alwaysOnTop: true, skipTaskbar: true, hasShadow: false, thickFrame: false,
+    backgroundColor: '#00000000', show: false,
     title: 'Muse Video Studio 悬浮球',
     webPreferences: { contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'ball-preload.js') },
   });
   ballWindow.setAlwaysOnTop(true, 'screen-saver');
+  // Windows 上透明窗口若不显式给全透明底色、且首帧未就绪就显示，球体外会露出一圈方形窗口底色（v0.14.1 修）
+  ballWindow.once('ready-to-show', () => { if (ballWindow && !ballWindow.isDestroyed()) ballWindow.show(); });
   ballWindow.loadFile(path.join(__dirname, 'ball.html'));
   ballWindow.on('closed', () => { ballWindow = null; });
 }
