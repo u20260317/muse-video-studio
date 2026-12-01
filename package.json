@@ -115,5 +115,5 @@
     "server": "node server/index.js",
     "stamp:win": "node tools/stamp-icon.js"
   },
-  "version": "0.14.1"
+  "version": "0.14.2"
 }
