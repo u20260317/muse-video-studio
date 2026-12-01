@@ -75,6 +75,7 @@ const server = http.createServer(async (req, res) => {
         const msgs = json.messages || [];
         const sys = (msgs.find((m) => m.role === 'system') || {}).content || '';
         const usr = (msgs.filter((m) => m.role === 'user').pop() || {}).content || '';
+        if (process.env.MOCK_DUMP) { try { require('fs').appendFileSync(process.env.MOCK_DUMP, JSON.stringify({ sys: sys.slice(0, 40), user: String(usr).slice(0, 6000) }) + '\n'); } catch {} }
         const content = chatReply(sys, usr);
         return send(200, { choices: [{ message: { role: 'assistant', content } }], usage: { prompt_tokens: 120, completion_tokens: 80, total_tokens: 200 } });
       }

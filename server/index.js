@@ -120,13 +120,30 @@ async function handleApi(req, res, parts) {
     const { upstreamApiKey, ...safeSettings } = db.settings;
     return send(res, 200, {
       settings: { ...safeSettings, upstreamApiKeySet: !!upstreamApiKey },
-      projects: db.projects, exports: db.exports, batches: db.batches || [], publishes: db.publishes || [], publishAccounts: db.publishAccounts || [], publishPlatforms: publishMod.PLATFORMS, usageStats: db.usageStats || null, insights: require('./insights').compute(db), tts: { available: require('./tts').available(), voices: require('./tts').VOICES }, appInfo: { exePath: process.env.MVS_EXE_PATH || '', mcpPath: process.env.MVS_MCP_PATH || '', version: require('../package.json').version }, env,
+      projects: db.projects, exports: db.exports, batches: db.batches || [], publishes: db.publishes || [], publishAccounts: db.publishAccounts || [], publishPlatforms: publishMod.PLATFORMS, usageStats: db.usageStats || null, insights: require('./insights').compute(db), memory: require('./memory').stats(), tts: { available: require('./tts').available(), voices: require('./tts').VOICES }, appInfo: { exePath: process.env.MVS_EXE_PATH || '', mcpPath: process.env.MVS_MCP_PATH || '', version: require('../package.json').version }, env,
       upstreamHint: process.env.MVS_UPSTREAM_MSG || '',
       upstreamStatus: readUpstreamStatus(),
       exportsDir: store.exportsDir(),
       exportsDirRel: store.toRelativeDir(store.exportsDir()),
       systemProxy: process.env.MVS_SYSTEM_PROXY || '',
     });
+  }
+
+  // 记忆库（memory.db）：全量快照与条目管理
+  if (a === 'memory' && req.method === 'GET') {
+    return send(res, 200, require('./memory').snapshot());
+  }
+  if (a === 'memory' && req.method === 'DELETE' && b === 'cases' && c) {
+    require('./memory').deleteCase(c);
+    return send(res, 200, { ok: true });
+  }
+  if (a === 'memory' && req.method === 'DELETE' && b === 'variants' && c) {
+    require('./memory').deleteVariant(c);
+    return send(res, 200, { ok: true });
+  }
+  if (a === 'memory' && req.method === 'DELETE' && b === 'lessons' && c) {
+    try { require('./memory').forgetLesson(decodeURIComponent(c)); } catch { require('./memory').forgetLesson(c); }
+    return send(res, 200, { ok: true });
   }
   if (a === 'pool-accounts' && b && c === 'proxy-test' && req.method === 'POST') {
     try {

@@ -40,13 +40,18 @@ async function refresh() {
     if (mcpEl.textContent !== txt) mcpEl.textContent = txt;
   }
 }
+function skillStatText(id) {
+  const st = state && state.memory && state.memory.skillStats && state.memory.skillStats[id];
+  if (!st || !st.runs) return '';
+  return '（战绩 ' + st.runs + ' 次' + (st.avgScore !== null && st.avgScore !== undefined ? ' · 均分 ' + st.avgScore : '') + '）';
+}
 function renderLibrary() {
   if (!library) return;
   const sel = $('aiSkill');
   sel.innerHTML = '<option value="">无技能包（自由发挥）</option>';
   for (const s of library.skills) {
     const o = document.createElement('option');
-    o.value = s.id; o.textContent = '技能：' + s.name; o.title = s.description || '';
+    o.value = s.id; o.textContent = '技能：' + s.name + skillStatText(s.id); o.title = s.description || '';
     sel.appendChild(o);
   }
   const lib = $('promptLib');
@@ -139,7 +144,7 @@ function renderLibrary() {
     bs.innerHTML = '<option value="">🤖 导演自动选包（推荐）</option>';
     for (const sk of library.skills) {
       const o = document.createElement('option');
-      o.value = sk.id; o.textContent = '技能：' + sk.name; o.title = sk.description || '';
+      o.value = sk.id; o.textContent = '技能：' + sk.name + skillStatText(sk.id); o.title = sk.description || '';
       bs.appendChild(o);
     }
     bs.value = cur;
@@ -745,6 +750,21 @@ function renderDashboard() {
       meta.className = 'hint';
       meta.textContent = '样本：生产 ' + (ins.runs || 0) + ' 条' + (ins.avgScore !== null && ins.avgScore !== undefined ? ' · 平均审片 ' + ins.avgScore + ' 分' : '') + (ins.shotSuccessRate !== null && ins.shotSuccessRate !== undefined ? ' · 镜头成功率 ' + ins.shotSuccessRate + '%' : '');
       di.appendChild(meta);
+    }
+  }
+  const dm = $('dashMemory');
+  if (dm) {
+    const m = state.memory || {};
+    dm.innerHTML = '';
+    const head = document.createElement('p');
+    head.className = 'hint';
+    head.textContent = '记忆库 memory.db（永久保存，越用越厚）：生产 ' + (m.totalRuns || 0) + ' 条 · 发布 ' + (m.totalPubs || 0) + ' 条 · 高分案例 ' + (m.cases || 0) + ' 条 · 技能变体 ' + (m.variants || 0) + ' 个';
+    dm.appendChild(head);
+    for (const l of (m.topLessons || []).slice(0, 5)) {
+      const row = document.createElement('div');
+      row.className = 'proxy-row';
+      row.textContent = '⚠ 踩过的坑：' + l.text + '（' + l.count + ' 次）';
+      dm.appendChild(row);
     }
   }
   const dp = $('dashPool');

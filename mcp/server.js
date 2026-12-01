@@ -13,6 +13,21 @@
 
 const BASE = process.env.MVS_API_BASE || 'http://127.0.0.1:8787';
 
+// 版本号唯一来源：package.json（打包后 server.js 在 app.asar.unpacked 里，
+// require('../package.json') 读不到时回退到平台 /api/state 的 appInfo.version，
+// 绝不再在代码里写死版本号。
+let PKG_VERSION = null;
+try { PKG_VERSION = require('../package.json').version; } catch {}
+
+async function serverVersion() {
+  if (PKG_VERSION) return PKG_VERSION;
+  try {
+    const st = await api('GET', '/api/state');
+    if (st && st.appInfo && st.appInfo.version) return st.appInfo.version;
+  } catch {}
+  return 'unknown';
+}
+
 async function api(method, path, body) {
   let r;
   try {
@@ -131,6 +146,21 @@ const TOOLS = [
       return st.publishes || [];
     },
   },
+  {
+    name: 'memory_stats',
+    description: '查看记忆库统计：总生产次数、平均审片分、镜头成功率、各技能包战绩（生产次数/平均分）、平台发布统计、高频踩坑 TOP 与高分案例/变体数量。',
+    inputSchema: { type: 'object', properties: {} },
+    run: async () => {
+      const st = await api('GET', '/api/state');
+      return st.memory || {};
+    },
+  },
+  {
+    name: 'memory_snapshot',
+    description: '查看记忆库全量快照：统计 + 最近的高分案例（完整配方：标题/分数/镜头提示词）+ 技能变体（置信度/使用次数/状态）+ 踩坑教训清单，供复盘、调优与写新技能包时参考。',
+    inputSchema: { type: 'object', properties: {} },
+    run: async () => api('GET', '/api/memory'),
+  },
 ];
 
 // ---------------- JSON-RPC over stdio ----------------
@@ -146,7 +176,7 @@ async function handle(msg) {
       return result(id, {
         protocolVersion: (params && params.protocolVersion) || '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'muse-video-studio', version: '0.11.1' },
+        serverInfo: { name: 'muse-video-studio', version: await serverVersion() },
       });
     }
     if (method === 'ping') return result(id, {});

@@ -109,6 +109,7 @@ npm run app                   # 桌面版
 - [muse2api](https://github.com/czg86389-hub/muse2api) — 生成引擎
 - [museAPI-video](https://github.com/LIUFelix2004/museAPI-video) — 平台形态参考
 - [Muse4AI](https://github.com/andrew-babo/muse4ai) — 桌面一体化形态参考
+- [Concat](https://github.com/jub0t/Concat) — 开源剪映替代品，剪辑层设计参考（自动字幕、音频处理、特效/转场目录、导出预设、MCP 剪辑工具面）；AGPL 项目，仅借鉴设计，不使用其代码
 - 技能库的方法论来源与许可证明细见 [`library/SOURCES.md`](library/SOURCES.md)
 
 ## 📄 License

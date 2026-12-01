@@ -9,6 +9,7 @@ const store = require('./store');
 const agents = require('./agents');
 const queue = require('./queue');
 const edit = require('./edit');
+const memory = require('./memory');
 
 const ROOT = path.join(__dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,19 +68,49 @@ async function runSmartProject(projectId, opts) {
   let chosenSkillId = opts.skillId || null;
   let insStats = { runs: 0, skillStats: {} };
   let lessons = '';
+  let memResult = null;      // 分镜结果（供结尾写案例/变体用）
+  let usedVariantId = null;  // 本次注入的高分变体（结尾按成绩记账）
   try { const dbNow = store.load(); insStats = insights.compute(dbNow); lessons = insights.lessonsText(dbNow); } catch {}
   const recordOutcome = (qcOk) => {
     try {
       const p = getProject(projectId);
       if (!p) return;
+      const score = p.lastReview && typeof p.lastReview.score === 'number' ? p.lastReview.score : null;
+      const issues = ((p.lastReview && p.lastReview.issues) || []).map((i) => String((i && i.problem) || '').slice(0, 14)).filter(Boolean).slice(0, 3);
       insights.recordRun({
         skillId: chosenSkillId,
-        reviewScore: p.lastReview && typeof p.lastReview.score === 'number' ? p.lastReview.score : null,
+        reviewScore: score,
         shotsTotal: (p.shots || []).length,
         shotsOk: (p.shots || []).filter((x) => x.status === 'done').length,
         qcOk: qcOk === undefined ? null : qcOk,
-        topIssues: ((p.lastReview && p.lastReview.issues) || []).map((i) => String((i && i.problem) || '').slice(0, 14)).filter(Boolean).slice(0, 3),
+        topIssues: issues,
       });
+      // ── 记忆库记账（v0.13.0）：坑、反思、案例、变体 ──
+      try {
+        for (const iss of issues) memory.bumpLesson('review', 'review:' + iss, '审片问题：' + iss);
+        for (const s of p.shots || []) {
+          if (s.status === 'failed' && s.error) {
+            const kind = classifyFailure(s.error);
+            const advice = kind === 'content' ? '下次先简化画面元素与动作、避开敏感表述再生成'
+              : kind === 'transient' ? '多为上游瞬时故障，原词重试即可，不必改词'
+              : '先看报错原文定位原因，不要盲目重试';
+            memory.bumpLesson('gen', 'gen:' + kind, '镜头生成失败（' + kind + ' 类）：' + advice);
+          }
+        }
+        if (qcOk === false) memory.bumpLesson('qc', 'qc:fail', '成片质检未通过（黑屏/静音/字幕适配/音量）——导出后先看质检报告再发布');
+        if (usedVariantId && typeof score === 'number') memory.useVariant(usedVariantId, score);
+        if (typeof score === 'number' && score >= memory.CASE_MIN_SCORE && qcOk) {
+          memory.addCase({
+            projectId, title: p.title, skillId: chosenSkillId, score,
+            outline: memResult ? String(memResult.outline || '').slice(0, 400) : '',
+            shots: (p.shots || []).map((s) => ({ caption: s.caption || '', prompt: String(s.promptOptimized || s.prompt || '').slice(0, 600) })),
+          });
+        }
+        if (typeof score === 'number' && score >= memory.VARIANT_MIN_SCORE && chosenSkillId) {
+          const prompts = (p.shots || []).map((s) => String(s.promptOptimized || s.prompt || '')).filter(Boolean);
+          if (prompts.length) memory.addVariant({ skillId: chosenSkillId, basedOnScore: score, prompts });
+        }
+      } catch {}
     } catch {}
   };
   try {
@@ -99,13 +130,27 @@ async function runSmartProject(projectId, opts) {
       note('🎬 使用指定的技能包');
     }
 
+    // 记忆库注入（v0.13.0）：同技能高分案例 + 已验证变体 + 预检
+    let casesText = '';
+    let variantText = '';
+    try {
+      casesText = memory.casesText(skillId);
+      const vt = memory.variantText(skillId);
+      variantText = vt.text; usedVariantId = vt.variantId;
+      if (casesText) note('🧠 记忆库：已载入同技能高分案例供分镜参考');
+      if (variantText) note('🧬 技能进化：已载入该技能包的历史高分变体供提示词优化参考');
+      const ms = memory.stats();
+      const sa = skillId && ms.skillStats[skillId] ? ms.skillStats[skillId].avgScore : null;
+      if (sa !== null || ms.shotSuccessRate !== null) note('🧠 记忆库预检：' + (sa !== null ? '技能包历史平均 ' + sa + ' 分；' : '') + (ms.shotSuccessRate !== null ? '镜头生成成功率 ' + ms.shotSuccessRate + '%；' : '') + '现有案例 ' + ms.cases + ' 条、技能变体 ' + ms.variants + ' 个');
+    } catch {}
+
     // 2) 编剧/美术/分镜
     {
       const p = getProject(projectId); setStage(p, '编剧 Agent 写大纲中…'); store.save();
     }
     const result = await agents.generateStoryboard(getProject(projectId), idea, skillId, (st) => {
       const p = getProject(projectId); if (p) { setStage(p, st); store.save(); }
-    });
+    }, { casesText });
     {
       const p = getProject(projectId);
       p.shots = result.shots.map((s) => ({
@@ -117,6 +162,7 @@ async function runSmartProject(projectId, opts) {
       p.agentLog.unshift({ at: Date.now(), idea: String(idea).slice(0, 200), skillName: result.skillName, outline: result.outline, visualBible: result.visualBible, shotsCreated: result.shots.length });
       store.save();
     }
+    memResult = result;
     note('✍️ 分镜完成：' + result.shots.length + ' 个镜头' + (result.skillName ? '（技能包：' + result.skillName + '）' : ''));
     if (result.partial) note('⚠️ 分镜 JSON 局部损坏，已抢救出 ' + result.shots.length + ' 个完整镜头继续生产（坏镜头已舍弃）');
 
@@ -154,7 +200,7 @@ async function runSmartProject(projectId, opts) {
       const p = getProject(projectId); setStage(p, '提示词工程师优化全片提示词中…'); store.save();
     }
     try {
-      const n = await agents.optimizePrompts(getProject(projectId), result.visualBible, lessons);
+      const n = await agents.optimizePrompts(getProject(projectId), result.visualBible, lessons, casesText + variantText);
       store.save();
       note('⚡ 提示词优化完成：' + n + ' 个镜头生成了优化版提示词（生成时优先使用）');
     } catch (e) { note('⚡ 提示词优化失败，使用原提示词生成（' + short(e) + '）'); }
@@ -166,8 +212,11 @@ async function runSmartProject(projectId, opts) {
       store.save();
     }
     let proj = await waitShots(projectId, 45 * 60 * 1000);
-    let failed = proj.shots.filter((s) => s.status === 'failed');
-    if (failed.length) {
+    // 重试预算按记忆库的镜头成功率动态分配：历史越稳，给瞬时失败的重试轮数越多
+    const RETRY_PASSES = (typeof insStats.shotSuccessRate === 'number' && insStats.shotSuccessRate >= 90) ? 2 : 1;
+    for (let pass = 1; pass <= RETRY_PASSES; pass++) {
+      const failed = proj.shots.filter((s) => s.status === 'failed');
+      if (!failed.length) break;
       let retried = 0;
       for (const s of failed) {
         const kind = classifyFailure(s.error);
@@ -186,7 +235,8 @@ async function runSmartProject(projectId, opts) {
         }
       }
       store.save();
-      if (retried) proj = await waitShots(projectId, 45 * 60 * 1000);
+      if (!retried) break;
+      proj = await waitShots(projectId, 45 * 60 * 1000);
     }
     const doneN = proj.shots.filter((s) => s.status === 'done').length;
     note('🎥 生成结束：' + doneN + '/' + proj.shots.length + ' 个镜头成功');

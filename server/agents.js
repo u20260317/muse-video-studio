@@ -237,7 +237,8 @@ function refNoteFor(project) {
   return '\n\n【参考图·重要】用户提供了 ' + n + ' 张参考图（可能是人脸照片、做好的建模图、产品图或参考视频首帧），生成时每镜都会带上这些图。要求：① 视觉圣经的人物/产品连戏锁必须锚定参考图——写明「与参考图为同一人物（或同一产品），外貌、发型、服装、面部特征以参考图为准」，禁止另行编造长相；② 分镜每镜 SUBJECT 开头带 "the same person as in the reference image"（产品则用 "the same product as in the reference image"），并逐字复用；③ 场景、动作、氛围照常创作，主体只认参考图。';
 }
 
-async function generateStoryboard(project, idea, skillId, onStage) {
+async function generateStoryboard(project, idea, skillId, onStage, extras) {
+const casesText = (extras && extras.casesText) || '';
 const { skills} = loadLibrary();
 const skill = skills.find((s) => s.id === skillId) || null;
 const guide = skill? ('\n技能包「' + skill.name + '」要求：' + skill.screenwriterGuide): '';
@@ -260,7 +261,7 @@ if (onStage) onStage('分镜 Agent 拆镜头中…');
 // 3) 分镜
 const raw = await upstream.chatTagged('storyboard', [
 { role: 'system', content: sysFor('storyboard', STORYBOARD_SYS)},
-{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + refNoteFor(project)},
+{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + refNoteFor(project) + casesText },
 ], 420000);
 
 let arr = null;
@@ -268,7 +269,7 @@ try { arr = extractJsonArray(raw); } catch { arr = null; }
 if (!arr || arr._partial) {
 const raw2 = await upstream.chatTagged('storyboard', [
 { role: 'system', content: sysFor('storyboard', STORYBOARD_SYS) },
-{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + refNoteFor(project) + '\n\n注意：上一次输出的 JSON 无法解析。这次必须只输出严格合法的 JSON 数组：字符串内的英文引号一律用 \" 转义，字符串内禁止真实换行，不要尾随逗号。' },
+{ role: 'user', content: '画幅：' + project.aspect + '\n大纲：\n' + outline + '\n\n视觉圣经：\n' + visualBible + refNoteFor(project) + casesText + '\n\n注意：上一次输出的 JSON 无法解析。这次必须只输出严格合法的 JSON 数组：字符串内的英文引号一律用 \" 转义，字符串内禁止真实换行，不要尾随逗号。' },
 ], 420000);
 let arr2 = null;
 try { arr2 = extractJsonArray(raw2); } catch { arr2 = null; }
@@ -396,7 +397,7 @@ if (shot.caption && shot.caption.length > max) shot.caption = shot.caption.slice
 return n;
 }
 
-async function optimizePrompts(project, visualBible, lessons) {
+async function optimizePrompts(project, visualBible, lessons, extrasText) {
 const shots = project.shots.filter((s) => s.prompt);
 if (!shots.length) return 0;
 const { negatives } = loadLibrary();
@@ -404,7 +405,7 @@ const negList = (negatives || []).slice(0, 12).map((x) => x.term || x.name || ''
 const text = shots.map((s, i) => '镜头' + (i + 1) + '（' + s.duration + 's，字幕：' + (s.caption || '无') + '）\n' + s.prompt).join('\n\n');
 const raw = await upstream.chatTagged('prompteng', [
 { role: 'system', content: sysFor('prompteng', PROMPT_ENG_SYS) },
-{ role: 'user', content: '画幅：' + project.aspect + '\n视觉圣经：\n' + (visualBible || '（无）') + '\n负面词库参考：' + negList + (lessons || '') + '\n\n分镜列表：\n' + text },
+{ role: 'user', content: '画幅：' + project.aspect + '\n视觉圣经：\n' + (visualBible || '（无）') + '\n负面词库参考：' + negList + (lessons || '') + (extrasText || '') + '\n\n分镜列表：\n' + text },
 ], 420000);
 return applyOptimized(project, extractJsonArray(raw));
 }
