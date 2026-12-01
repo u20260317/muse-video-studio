@@ -17,6 +17,8 @@
       "mcp/**"
     ],
     "linux": {
+      "category": "AudioVideo",
+      "maintainer": "u20260317",
       "extraResources": [
         {
           "from": "bin/linux-x64",
@@ -34,7 +36,10 @@
           "to": "upstream"
         }
       ],
-      "target": "AppImage"
+      "target": [
+        "AppImage",
+        "deb"
+      ]
     },
     "mac": {
       "extraResources": [
@@ -100,6 +105,7 @@
   "license": "MIT",
   "main": "electron/main.js",
   "name": "muse-video-studio",
+  "author": "u20260317",
   "scripts": {
     "app": "electron .",
     "dist": "electron-builder",
