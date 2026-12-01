@@ -1,1 +1,1 @@
-{"edit":{"bgmVolume":0.18,"fps":30,"subtitleFontSize":54,"videoBitrate":"8M"},"port":8787,"upstream":{"apiKey":"","baseUrl":"http://127.0.0.1:18610","pollIntervalSec":5,"videoTimeoutSec":900}}
+{"edit":{"bgmVolume":0.18,"fps":30,"subtitleFontSize":54,"videoBitrate":"8M","loudnorm":true,"encoder":"auto"},"port":8787,"upstream":{"apiKey":"","baseUrl":"http://127.0.0.1:18610","pollIntervalSec":5,"videoTimeoutSec":900}}

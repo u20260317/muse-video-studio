@@ -33,7 +33,7 @@ const batch = require('./batch');
 const ROOT = path.join(__dirname, '..');
 const WEB_DIR = path.join(ROOT, 'web');
 
-let config = { port: 8787, edit: { bgmVolume: 0.18, fps: 30, subtitleFontSize: 54, videoBitrate: '8M' } };
+let config = { port: 8787, edit: { bgmVolume: 0.18, fps: 30, subtitleFontSize: 54, videoBitrate: '8M', loudnorm: true, encoder: 'auto' } };
 try {
   const cfgPath = path.join(ROOT, 'config.json');
   const src = fs.existsSync(cfgPath) ? cfgPath : path.join(ROOT, 'config.example.json');

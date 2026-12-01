@@ -6,6 +6,18 @@ const fs = require('fs');
 const path = require('path');
 const { execFile, exec } = require('child_process');
 const store = require('./store');
+const encoder = require('./encoder');
+const segcache = require('./segcache');
+const effects = require('./effects');
+
+// 导出编码器：editCfg.encoder 可强制（'libx264' / 'h264_nvenc' …），'auto'/不填则探测硬件
+function forceOf(editCfg) {
+  const f = editCfg && editCfg.encoder;
+  return f && f !== 'auto' ? f : undefined;
+}
+function getEnc(editCfg) {
+  return encoder.getEncoder({ bin: FFMPEG, run, force: forceOf(editCfg) });
+}
 
 // 二进制解析顺序：环境变量 > 应用内置 bin（随包分发，免安装）> 系统 PATH
 function bundledBin(name) {
@@ -140,29 +152,46 @@ async function normalizeShot(shot, aspect, workDir, idx, editCfg) {
   const out = path.join(workDir, 'seg_' + String(idx).padStart(2, '0') + '.mp4');
   const isImage = IMAGE_EXTS.includes(path.extname(shot.mediaFile).toLowerCase());
   const dur = shot.holdSec || 4;
+  const enc = await getEnc(editCfg);
 
+  // 片段指纹缓存：源内容 + 画幅/帧率 + 编码器/质量（+图片镜头时长）未变就直接复用
+  let cacheKey = null;
+  try {
+    const srcHash = await segcache.fileHash(src);
+    cacheKey = segcache.keyFor({ v: 1, kind: 'shot', srcHash, isImage, holdSec: isImage ? dur : 0, w, h, fps, enc: enc.name, q: 18 });
+    const hit = segcache.get(cacheKey);
+    if (hit) {
+      console.log('[segcache] hit shot ' + idx + ' key=' + cacheKey.slice(0, 8));
+      return { file: hit.file, duration: hit.duration };
+    }
+    console.log('[segcache] miss shot ' + idx + ' key=' + cacheKey.slice(0, 8));
+  } catch { cacheKey = null; }
+
+  let result;
   if (isImage) {
     // 图片镜头：zoompan 缓慢推近，时长 holdSec
     const frames = Math.max(1, Math.round(dur * fps));
     const vf = `scale=${w * 2}:${h * 2}:force_original_aspect_ratio=increase,crop=${w * 2}:${h * 2},` +
       `zoompan=z='min(zoom+0.0008,1.12)':d=${frames}:s=${w}x${h}:fps=${fps},format=yuv420p`;
     await run(FFMPEG, ['-y', '-loop', '1', '-i', src, '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
-      '-vf', vf, '-t', String(dur), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18',
+      '-vf', vf, '-t', String(dur), ...enc.args(18),
       '-c:a', 'aac', '-shortest', out]);
-    return { file: out, duration: dur };
+    result = { file: out, duration: dur };
+  } else {
+    const info = await probe(src);
+    const vf = `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,` +
+      `fps=${fps},format=yuv420p`;
+    const args = ['-y', '-i', src];
+    if (!info.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
+    args.push('-vf', vf, ...enc.args(18), '-c:a', 'aac', '-ar', '44100', '-ac', '2');
+    if (!info.hasAudio) args.push('-shortest');
+    args.push(out);
+    await run(FFMPEG, args);
+    const outInfo = await probe(out);
+    result = { file: out, duration: outInfo.duration || info.duration };
   }
-
-  const info = await probe(src);
-  const vf = `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,` +
-    `fps=${fps},format=yuv420p`;
-  const args = ['-y', '-i', src];
-  if (!info.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
-  args.push('-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-ar', '44100', '-ac', '2');
-  if (!info.hasAudio) args.push('-shortest');
-  args.push(out);
-  await run(FFMPEG, args);
-  const outInfo = await probe(out);
-  return { file: out, duration: outInfo.duration || info.duration };
+  if (cacheKey) { try { segcache.put(cacheKey, out, result.duration); } catch {} }
+  return result;
 }
 
 
@@ -170,6 +199,18 @@ async function makeEndCard(text, aspect, workDir, editCfg) {
   const { w, h } = canvas(aspect);
   const fps = (editCfg && editCfg.fps) || 30;
   const dur = 2.5;
+  const enc = await getEnc(editCfg || {});
+  // 片尾卡同样进片段缓存：文案/画幅/编码器未变就复用
+  let cacheKey = null;
+  try {
+    cacheKey = segcache.keyFor({ v: 1, kind: 'endcard', text: String(text), w, h, fps, enc: enc.name, q: 18 });
+    const hit = segcache.get(cacheKey);
+    if (hit) {
+      console.log('[segcache] hit endcard key=' + cacheKey.slice(0, 8));
+      return { file: hit.file, duration: dur };
+    }
+    console.log('[segcache] miss endcard key=' + cacheKey.slice(0, 8));
+  } catch { cacheKey = null; }
   const built = buildAss([{ start: 0.1, end: dur - 0.1, text: String(text).replace(/\n/g, ' ') }], w, h, { align: 5, fontSize: Math.round(w * 0.07), marginV: 0 });
   const assPath = path.join(workDir, 'endcard.ass');
   fs.writeFileSync(assPath, built.ass, 'utf8');
@@ -178,7 +219,8 @@ async function makeEndCard(text, aspect, workDir, editCfg) {
   await run(FFMPEG, ['-y', '-f', 'lavfi', '-i', 'color=c=0x201409:s=' + w + 'x' + h + ':r=' + fps + ':d=' + dur,
     '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo',
     '-vf', "subtitles='" + esc + "',format=yuv420p",
-    '-t', String(dur), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-shortest', out]);
+    '-t', String(dur), ...enc.args(18), '-c:a', 'aac', '-shortest', out]);
+  if (cacheKey) { try { segcache.put(cacheKey, out, dur); } catch {} }
   return { file: out, duration: dur };
 }
 
@@ -241,6 +283,8 @@ async function exportProject(project, editCfg) {
   const workDir = path.join(store.DATA_DIR, 'tmp', 'edit_' + project.id + '_' + Date.now());
   fs.mkdirSync(workDir, { recursive: true });
   try {
+    const enc = await getEnc(editCfg);
+    console.log('[encoder] using ' + enc.name + ' (source=' + enc.source + ', available=' + (enc.available.join(',') || 'none') + ')');
     const plan = project.editPlan || null;
     const segs = [];
     for (let i = 0; i < shots.length; i++) {
@@ -285,7 +329,7 @@ async function exportProject(project, editCfg) {
         acc = acc + segs[k].duration - TD;
       }
       args.push('-filter_complex', parts.join(';'), '-map', '[' + vLbl + ']', '-map', '[' + aLbl + ']',
-        '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-ar', '44100', '-ac', '2', joined);
+        ...enc.args(18), '-c:a', 'aac', '-ar', '44100', '-ac', '2', joined);
       await run(FFMPEG, args, 20 * 60 * 1000);
     } else {
       const listFile = path.join(workDir, 'list.txt');
@@ -363,9 +407,19 @@ async function exportProject(project, editCfg) {
         }
       } catch {}
     }
+    // 响度标准化进导出主链（v0.14.0）：默认开，editCfg.loudnorm=false 关闭。
+    // 参数与工具箱 loudnorm 工具一致（I=-14 平台规范）；loudnorm 输出 192k 采样率，后接 aresample 落回 48k。
+    const loudnormOn = editCfg.loudnorm !== false;
+    if (loudnormOn) {
+      const aSrc = aLabel.startsWith('[') ? aLabel : '[' + aLabel + ']';
+      filters.push(aSrc + 'loudnorm=I=-14:TP=-1:LRA=11,aresample=48000[aLoud]');
+      aLabel = '[aLoud]';
+    }
     if (filters.length) args.push('-filter_complex', filters.join(';'));
-    args.push('-map', vLabel, '-map', aLabel, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18',
-      '-b:v', editCfg.videoBitrate || '8M', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-shortest', outPath);
+    // 硬件编码时用编码器自己的质量模式，不再叠 -b:v（与 CRF 等效质量档冲突）；软件编码保持旧参数原样
+    args.push('-map', vLabel, '-map', aLabel, ...enc.args(18),
+      ...(enc.hw ? [] : ['-b:v', editCfg.videoBitrate || '8M']),
+      '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', '-shortest', outPath);
     await run(FFMPEG, args, 20 * 60 * 1000);
 
     let srtName = null;
@@ -388,32 +442,27 @@ async function exportProject(project, editCfg) {
     const expectedDur = segs.reduce((a, sg) => a + (sg.duration || 0), 0) - (useXfade ? TD * (segs.length - 1) : 0);
     const qc = await qcCheck(outPath, info.duration, info.hasAudio, { expectedDur, subFit, endCardSec: (plan && plan.endCard) ? 2.5 : 0 });
     qc.audioMode = audioMode; qc.grade = gradeName;
+    qc.encoder = enc.name; qc.loudnorm = loudnormOn;
     return { file: outName, srtFile: srtName, coverFile: coverName, duration: info.duration, shotsUsed: shots.length, qc };
   } finally {
     try { fs.rmSync(workDir, { recursive: true, force: true }); } catch {}
   }
 }
 
-// 成片后处理工具（FFmpeg 技能库的可执行子集）：封面截取 / 响度标准化 / 压缩分享版
+// 成片后处理工具：纯模板类走效果目录（server/effects.js，参数与旧手写逐字一致）；
+// grade-*（预设来自技能库）、covertitle/watermark（运行时字体探测）、custom（用户命令）仍手写。
 async function exportTool(rec, tool, params) {
   params = params || {};
   const src = path.join(store.exportsDir(), rec.file);
   if (!fs.existsSync(src)) throw new Error('成片文件不存在');
   const base = rec.file.replace(/\.mp4$/i, '');
-  if (tool === 'thumbnail') {
-    const out = base + '_cover.jpg';
-    await run(FFMPEG, ['-y', '-ss', '1', '-i', src, '-frames:v', '1', '-q:v', '3', path.join(store.exportsDir(), out)], 60000);
-    return { file: out, isImage: true };
-  }
-  if (tool === 'loudnorm') {
-    const out = base + '_loud.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-af', 'loudnorm=I=-14:TP=-1:LRA=11', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: false };
-  }
-  if (tool === 'compress') {
-    const out = base + '_720p.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-vf', 'scale=720:-2:force_original_aspect_ratio=decrease', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: false };
+  const entry = effects.getEntry(tool);
+  if (entry) {
+    let dur = 0;
+    if (entry.needsDuration) { const inf = await probe(src).catch(() => null); dur = (inf && inf.duration) || 0; }
+    const r = effects.render(entry, { src, outDir: store.exportsDir(), base, params, dur, canvasOf: canvas });
+    await run(FFMPEG, r.args, 20 * 60 * 1000);
+    return { file: r.outName, isImage: r.isImage };
   }
   if (tool.startsWith('grade-')) {
     const id = tool.slice('grade-'.length);
@@ -427,51 +476,6 @@ async function exportTool(rec, tool, params) {
     if (!vf) throw new Error('未知调色预设：' + id);
     const out = base + '_grade-' + id + '.mp4';
     await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: false };
-  }
-  if (tool === 'trim') {
-    const start = Math.max(0, Number(params.start) || 0);
-    const end = Number(params.end) || 0;
-    if (!(end > start)) throw new Error('裁剪区间不对：结束秒要大于开始秒');
-    const out = base + '_trim.mp4';
-    await run(FFMPEG, ['-y', '-ss', String(start), '-i', src, '-t', String(end - start), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: false };
-  }
-  if (tool === 'speed') {
-    const rate = [0.5, 0.75, 1.25, 1.5, 2].includes(Number(params.rate)) ? Number(params.rate) : 1.5;
-    const out = base + '_speed' + String(rate).replace('.', 'p') + 'x.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-filter_complex', '[0:v]setpts=PTS/' + rate + '[v];[0:a]atempo=' + rate + '[a]', '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'aac', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: false };
-  }
-  if (tool === 'flip') {
-    const vf = params.mode === 'v' ? 'vflip' : 'hflip';
-    const out = base + '_flip' + (params.mode === 'v' ? 'V' : 'H') + '.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: false };
-  }
-  if (tool === 'rotate') {
-    const deg = [90, 180, 270].includes(Number(params.deg)) ? Number(params.deg) : 90;
-    const vf = deg === 90 ? 'transpose=1' : deg === 270 ? 'transpose=2' : 'hflip,vflip';
-    const out = base + '_rot' + deg + '.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: false };
-  }
-  if (tool === 'aspect') {
-    const to = ['9:16', '16:9', '1:1'].includes(params.to) ? params.to : '16:9';
-    const cv = canvas(to);
-    const vf = 'split[a][b];[a]scale=' + cv.w + ':' + cv.h + ':force_original_aspect_ratio=increase,crop=' + cv.w + ':' + cv.h + ',boxblur=20:5[bg];[b]scale=' + cv.w + ':' + cv.h + ':force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p';
-    const out = base + '_' + to.replace(':', 'x') + '.mp4';
-    await run(FFMPEG, ['-y', '-i', src, '-vf', vf, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: false };
-  }
-  if (tool === 'gif') {
-    const out = base + '.gif';
-    await run(FFMPEG, ['-y', '-i', src, '-vf', 'fps=12,scale=540:-1:flags=lanczos', '-loop', '0', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
-    return { file: out, isImage: true };
-  }
-  if (tool === 'audio') {
-    const out = base + '.mp3';
-    await run(FFMPEG, ['-y', '-i', src, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', path.join(store.exportsDir(), out)], 20 * 60 * 1000);
     return { file: out, isImage: false };
   }
   if (tool === 'covertitle') {
@@ -544,4 +548,4 @@ async function checkFfmpeg() {
   }
 }
 
-module.exports = { _subs: { parseSrt, buildAss, textWidthPx, wrapText }, exportProject, exportTool, checkFfmpeg, probe , extractFrame };
+module.exports = { _subs: { parseSrt, buildAss, textWidthPx, wrapText }, _encoder: encoder, _segcache: segcache, _effects: effects, exportProject, exportTool, checkFfmpeg, probe , extractFrame };

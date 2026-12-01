@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const short = (e) => String((e && e.message) || e || '').slice(0, 160);
 
 function editCfg() {
-  let cfg = { bgmVolume: 0.18, fps: 30, subtitleFontSize: 54, videoBitrate: '8M' };
+  let cfg = { bgmVolume: 0.18, fps: 30, subtitleFontSize: 54, videoBitrate: '8M', loudnorm: true, encoder: 'auto' };
   try {
     const p = fs.existsSync(path.join(ROOT, 'config.json')) ? path.join(ROOT, 'config.json') : path.join(ROOT, 'config.example.json');
     cfg = { ...cfg, ...(JSON.parse(fs.readFileSync(p, 'utf8')).edit || {}) };

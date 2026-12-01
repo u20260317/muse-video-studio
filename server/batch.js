@@ -9,7 +9,7 @@ const director = require('./director');
 
 const ROOT = path.join(__dirname, '..');
 function editCfg() {
-  let cfg = { bgmVolume: 0.18, fps: 30, subtitleFontSize: 54, videoBitrate: '8M' };
+  let cfg = { bgmVolume: 0.18, fps: 30, subtitleFontSize: 54, videoBitrate: '8M', loudnorm: true, encoder: 'auto' };
   try {
     const p = fs.existsSync(path.join(ROOT, 'config.json')) ? path.join(ROOT, 'config.json') : path.join(ROOT, 'config.example.json');
     const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
